@@ -49,7 +49,7 @@ The processor enforces the pairing and fails the build if you get it wrong.
 | `float[]`, `double[]` | `CKKS` | ✅ | ✅ | Vectors, slot-wise. This is what CKKS is *for*. Needs native. |
 | `long[]`, `int[]`, `short[]` | `BFV` | ✅ | ✅ | SIMD batching, thousands of slots at once. **Mind the slot range** — see §7. Needs native. |
 
-**Null.** The reference types (`BigDecimal`, `byte[]`, `String`, `java.time`, the arrays) accept null on both sides: `encryptX(null)` writes null, and a null column decrypts to null. Boxed scalars (`Long`, `Double`, …) take the *primitive* on the way in, so they are nullable **outbound only** — a null column decrypts to null; to store a null, set the entity's field to null yourself.
+**Null.** The reference types (`BigDecimal`, `byte[]`, `String`, `java.time`, the arrays) accept null on both sides: `encryptX(null)` writes null, and a null column decrypts to null. Boxed scalars (`Long`, `Double`, …) take the *primitive* on the way in, so they are nullable **outbound only** — a null column decrypts to null; to store a null, set the entity's field to null yourself. **An empty string is not null**: a Paillier column holding `""` (a `NOT NULL DEFAULT ''` column) is refused with an `IllegalArgumentException`, it does not read as 0.
 
 **Money goes in `BigDecimal` on Paillier, never CKKS.** CKKS is approximate; `19.99 + 0.01` may not be exactly `20.00`. Paillier stores the unscaled integer at a fixed `scale`, so it is exact:
 

@@ -7,6 +7,8 @@ import se.deversity.blindbean.annotations.Scheme;
 import java.math.BigInteger;
 import java.security.SecureRandom;
 
+import org.jspecify.annotations.Nullable;
+
 import se.deversity.vibetags.annotations.AIExplain;
 import se.deversity.vibetags.annotations.AIPerformance;
 import se.deversity.vibetags.annotations.AISecure;
@@ -125,6 +127,13 @@ public class PaillierMath {
         return out;
     }
 
+    /**
+     * Decrypts to the raw residue in [0, n). Use {@link #decryptSigned} for numbers.
+     *
+     * @throws IllegalArgumentException if {@code c} is of another scheme, or is not a Paillier
+     *         ciphertext at all (an empty column, zero, or a value outside the ciphertext space)
+     * @throws se.deversity.blindbean.core.WrongKeyException if it was encrypted under other keys
+     */
     public BigInteger decrypt(Ciphertext c) {
         if (c.scheme() != Scheme.PAILLIER) {
             throw new IllegalArgumentException(
@@ -133,12 +142,17 @@ public class PaillierMath {
         // Refuse a ciphertext from another key generation. Nothing below would fail on one:
         // c^lambda = 1 (mod n) holds for any c coprime to n, so L() divides exactly and the
         // wrong key yields a plausible wrong plaintext rather than an error.
-        BigInteger cipher = new BigInteger(1, unwrap(c, "decrypt this ciphertext"));
+        BigInteger cipher = cipherValue(c, "decrypt this ciphertext");
 
         // m = L(c^lambda mod n^2) * mu mod n
         BigInteger u = cipher.modPow(keyPair.getLambda(), keyPair.getN2());
-        BigInteger l = u.subtract(BigInteger.ONE).divide(keyPair.getN());
-        BigInteger plain = l.multiply(keyPair.getMu()).mod(keyPair.getN());
+        // c^lambda = 1 (mod n) for every unit c, so L()'s division is exact for every real
+        // ciphertext. A remainder means c shares a factor with n: not something encrypt() produced.
+        BigInteger[] l = u.subtract(BigInteger.ONE).divideAndRemainder(keyPair.getN());
+        if (l[1].signum() != 0) {
+            throw notACiphertext("decrypt this ciphertext", "the value shares a factor with the modulus", null);
+        }
+        BigInteger plain = l[0].multiply(keyPair.getMu()).mod(keyPair.getN());
         if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
             LOG.log(System.Logger.Level.DEBUG,
                 "Paillier decrypt: ciphertext {0} bytes, residue {1} bits, keyTag {2}",
@@ -178,10 +192,8 @@ public class PaillierMath {
                 "PaillierMath.add requires PAILLIER ciphertexts, got "
                 + a.scheme() + " and " + b.scheme());
         }
-        // Ciphertext bytes are an unsigned magnitude — parse with signum 1, matching
-        // decrypt(); the signed constructor misreads magnitudes whose top bit is set
-        BigInteger numA = new BigInteger(1, unwrap(a, "add this ciphertext"));
-        BigInteger numB = new BigInteger(1, unwrap(b, "add this ciphertext"));
+        BigInteger numA = cipherValue(a, "add this ciphertext");
+        BigInteger numB = cipherValue(b, "add this ciphertext");
 
         // Addition in Paillier is multiplication of ciphertexts mod n^2
         BigInteger result = numA.multiply(numB).mod(keyPair.getN2());
@@ -194,11 +206,16 @@ public class PaillierMath {
                 "PaillierMath.subtract requires PAILLIER ciphertexts, got "
                 + a.scheme() + " and " + b.scheme());
         }
-        BigInteger numA = new BigInteger(1, unwrap(a, "subtract this ciphertext"));
-        BigInteger numB = new BigInteger(1, unwrap(b, "subtract this ciphertext"));
+        BigInteger numA = cipherValue(a, "subtract this ciphertext");
+        BigInteger numB = cipherValue(b, "subtract this ciphertext");
 
         // Subtraction in Paillier is multiplication by the modular inverse mod n^2
-        BigInteger inverseB = numB.modInverse(keyPair.getN2());
+        BigInteger inverseB;
+        try {
+            inverseB = numB.modInverse(keyPair.getN2());
+        } catch (ArithmeticException notInvertible) {
+            throw notACiphertext("subtract this ciphertext", "the value shares a factor with the modulus", notInvertible);
+        }
         BigInteger result = numA.multiply(inverseB).mod(keyPair.getN2());
         return Ciphertext.fromBytes(KeyTag.wrap(keyTag, result.toByteArray()), Scheme.PAILLIER);
     }
@@ -220,6 +237,40 @@ public class PaillierMath {
                 + "decrypt to a different value. A String or byte[] field holds at most "
                 + (modulusBits - 3) / 8 + " bytes; split larger values, or use a larger modulus.");
         }
+    }
+
+    /**
+     * The ciphertext as an integer, refusing one outside {@code [1, n^2)}.
+     *
+     * <p>0 is the value that matters: it is what an empty column parses to, and every formula here
+     * accepts it. {@code 0^lambda} decrypts to a clean 0, and 0 times anything is 0, so adding to an
+     * empty column discarded the other operand and stored a correctly stamped ciphertext of 0.
+     *
+     * <p>One comparison per operand. A multiple of n is also not a ciphertext, but finding it here
+     * would take a gcd; {@link #decrypt} and {@link #subtract} detect it for free instead.
+     */
+    private BigInteger cipherValue(Ciphertext c, String operation) {
+        byte[] payload = unwrap(c, operation);
+        if (payload.length == 0) {
+            throw notACiphertext(operation, "the stored value is empty. An empty string is not null: "
+                + "store null for \"no value\", which every generated method skips or returns as null", null);
+        }
+        // An unsigned magnitude: parse with signum 1.
+        BigInteger value = new BigInteger(1, payload);
+        if (value.signum() == 0) {
+            throw notACiphertext(operation, "the value is zero", null);
+        }
+        if (value.compareTo(keyPair.getN2()) >= 0) {
+            throw notACiphertext(operation, "the value is " + value.bitLength() + " bits, wider than this key's "
+                + keyPair.getN2().bitLength() + "-bit ciphertext space", null);
+        }
+        return value;
+    }
+
+    /** Sizes and reasons only: the bytes came from a datastore and may be anything. */
+    private static IllegalArgumentException notACiphertext(String operation, String reason, @Nullable Throwable cause) {
+        return new IllegalArgumentException(
+            "Cannot " + operation + ": it is not a Paillier ciphertext for this key (" + reason + ").", cause);
     }
 
     /**

@@ -207,6 +207,18 @@ decode and every key rotation reads it as negative. Split longer values across
 fields, or use a larger modulus. A rotation onto a smaller target modulus refuses
 a value the target cannot hold in the same way.
 
+### An empty column is not an encrypted zero
+
+A Paillier ciphertext is a nonzero value below n² that shares no factor with n, and anything else is
+refused with an `IllegalArgumentException`. The case that matters is the empty string, which is what
+a `NOT NULL DEFAULT ''` column holds before its first write. It parses as 0, and 0 used to pass
+through every formula: it decrypted to a plausible balance of 0, and adding to it multiplied by 0,
+so the deposit was lost and a correctly stamped ciphertext of 0 was stored in its place. Use null
+for "no value".
+
+This is a sanity check, not integrity protection. Any other value in the range still decrypts to
+something, which is why the "Integrity or authenticity" point above stands.
+
 ### Exact decimals
 
 CKKS is approximate and must never hold money. Use `BigDecimal` on Paillier: it is
