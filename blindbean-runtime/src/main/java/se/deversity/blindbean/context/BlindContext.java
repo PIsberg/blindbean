@@ -88,15 +88,42 @@ public class BlindContext {
         LOG.log(INFO, "Paillier context ready: caller-supplied key pair, keyTag={0}", tagOf(math));
     }
 
+    /**
+     * The calling thread's Paillier backend.
+     *
+     * <p>A platform thread that has none gets a freshly generated key pair, with a WARNING: that key
+     * exists on this thread only, and unless this thread calls {@link #exportKeys(String)} everything
+     * encrypted under it is unreadable once the thread ends. Call {@link #init()} or
+     * {@link #loadKeys(String)} first rather than relying on it.
+     *
+     * <p>A virtual thread is refused instead. It is never reused, so the key would be discarded with
+     * the task that generated it, and the ciphertexts it wrote could not be read by anyone.
+     *
+     * @throws IllegalStateException on a virtual thread with no Paillier context
+     */
     public static PaillierMath getPaillier() {
         PaillierMath instance = paillierInstance.get();
         if (instance == null) {
-            LOG.log(DEBUG, "No Paillier context on thread {0}; initialising one implicitly",
-                Thread.currentThread().getName());
+            Thread thread = Thread.currentThread();
+            if (thread.isVirtual()) {
+                throw new IllegalStateException(
+                    "No Paillier context on this virtual thread, and generating one here would encrypt "
+                    + "under a key that is discarded when the thread ends. Call BlindContext.init(...) or "
+                    + "loadKeys(...) on the calling thread before starting async work (BlindAsync carries "
+                    + "it over), or carry it yourself with BlindContext.snapshot() and restore().");
+            }
+            LOG.log(WARNING, "No Paillier context on thread {0}; generating a key pair that only this thread "
+                + "holds. Unless it is exported from here, everything it encrypts is unreadable once the "
+                + "thread ends. Call BlindContext.init() or loadKeys() first.", thread.getName());
             init();
             return paillierInstance.get();
         }
         return instance;
+    }
+
+    /** The calling thread's Paillier backend if it has one. Never generates a key. */
+    static @Nullable PaillierMath currentPaillier() {
+        return paillierInstance.get();
     }
 
     // ── FHE (BFV / CKKS via Microsoft SEAL) ───────────────────

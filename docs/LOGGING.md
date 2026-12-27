@@ -77,6 +77,9 @@ re-encrypt is the generation handover in the same four lines.
   will not
 - a BFV decrypt refused outright on an exhausted budget
 - a native key import that failed and left a half-built context to close
+- a key pair generated implicitly because a platform thread used Paillier before
+  `BlindContext.init()` or `loadKeys()` (only that thread holds it, so what it encrypts is
+  unreadable once the thread ends; a virtual thread is refused with an exception instead)
 
 **ERROR** is for environment faults the application cannot fix at runtime, currently the native FHE
 library failing to load.

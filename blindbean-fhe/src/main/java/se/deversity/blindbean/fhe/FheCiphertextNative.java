@@ -64,6 +64,8 @@ public class FheCiphertextNative implements AutoCloseable {
      */
     public byte[] serialize() {
         ensureValid();
+        // Not under the context's lock: fhe_serialize_ciphertext null-checks the context and never
+        // reads it, and holding the lock would serialize the compression of every ciphertext.
         MemorySegment ctx = context.handle();
 
         try (Arena arena = Arena.ofConfined()) {
@@ -142,7 +144,9 @@ public class FheCiphertextNative implements AutoCloseable {
         System.arraycopy(data, HEADER_LEN, sealBytes, 0, sealBytes.length);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment buf = arena.allocateFrom(ValueLayout.JAVA_BYTE, sealBytes);
-            MemorySegment h = FheNativeBridge.fhe_deserialize_ciphertext(context.handle(), buf, sealBytes.length);
+            // Through the context, which holds its lock for the call: SEAL reads the context here, so
+            // a concurrent FheContext.close() must wait for it.
+            MemorySegment h = context.deserializeCiphertext(buf, sealBytes.length);
             return new FheCiphertextNative(h, context);
         }
     }

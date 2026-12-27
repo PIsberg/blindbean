@@ -62,6 +62,22 @@ public class HomomorphicProcessor extends AbstractProcessor {
     /** Immutable model for one @Homomorphic field. */
     private record FieldModel(String name, String capName, Scheme scheme, String typeName, int scale) {}
 
+    /**
+     * Every {@code type()} with an encoding, by canonical name. Anything else is a compile error:
+     * it used to fall through to the scheme's default mapping, so {@code type = UUID.class}
+     * compiled and quietly generated {@code encryptX(BigInteger)}. {@code java.lang.Void} is the
+     * annotation's default and asks for that default mapping on purpose.
+     */
+    private static final Set<String> SUPPORTED_TYPES = Set.of(
+        "java.lang.Void", "void",
+        "byte", "short", "int", "long",
+        "java.lang.Byte", "java.lang.Short", "java.lang.Integer", "java.lang.Long",
+        "float", "double", "java.lang.Float", "java.lang.Double",
+        "boolean", "java.lang.Boolean",
+        "java.lang.String", "java.math.BigInteger", "java.math.BigDecimal", "byte[]",
+        "java.time.Instant", "java.time.LocalDate", "java.time.Duration",
+        "short[]", "int[]", "long[]", "float[]", "double[]");
+
     // ── Type groups ──────────────────────────────────────────────────────────
     // Every supported type is encoded to something a scheme can actually hold: an integer for
     // Paillier, a slot vector for BFV/CKKS. These say which bucket a declared type falls in.
@@ -473,6 +489,26 @@ public class HomomorphicProcessor extends AbstractProcessor {
             boolean isBfv  = (scheme == Scheme.BFV);
             boolean isCkks = (scheme == Scheme.CKKS);
 
+            if (!SUPPORTED_TYPES.contains(typeName)) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                    "@Homomorphic field '" + fieldName + "': " + typeName + " is not a supported type, "
+                    + "so there is no encoding for it. Supported: byte, short, int, long, float, double, "
+                    + "boolean (and their boxed forms), String, BigInteger, BigDecimal, byte[], Instant, "
+                    + "LocalDate, Duration, short[], int[], long[], float[], double[]. Convert to one of "
+                    + "these, or omit type() for the scheme's default.",
+                    field);
+                hadError = true;
+                continue;
+            }
+            if (typeName.equals("java.math.BigInteger") && isFhe) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                    "@Homomorphic field '" + fieldName + "': BigInteger requires Scheme.PAILLIER; a "
+                    + scheme + " slot cannot hold an arbitrary-precision integer. "
+                    + "Change to @Homomorphic(scheme = Scheme.PAILLIER, type = java.math.BigInteger.class).",
+                    field);
+                hadError = true;
+                continue;
+            }
             if (typeName.equals("java.lang.String") && isFhe) {
                 processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
                     "@Homomorphic field '" + fieldName + "': String fields require Scheme.PAILLIER; "
@@ -949,7 +985,10 @@ public class HomomorphicProcessor extends AbstractProcessor {
                 out.println("            return slots;");
             } else {
                 out.println("            " + typeName + " result = new " + elem + "[slots.length];");
-                out.println("            for (int i = 0; i < slots.length; i++) result[i] = (" + elem + ") slots[i];");
+                out.println("            for (int i = 0; i < slots.length; i++) {");
+                emitBfvRangeCheck(out, elem, "slots[i]", "slot \" + i + \" of field '" + f.name() + "'", "                ");
+                out.println("                result[i] = (" + elem + ") slots[i];");
+                out.println("            }");
                 out.println("            return result;");
             }
             out.println("        }");
@@ -1035,7 +1074,9 @@ public class HomomorphicProcessor extends AbstractProcessor {
                     emitNullGuardOnDecrypt(out, f);
                     out.println("        FheContext ctx = BlindContext.getFheContext();");
                     out.println("        try (FheCiphertextNative ct = FheCiphertextNative.fromBlindCiphertext(ctx, getCiphertext" + f.capName() + "())) {");
-                    out.println("            return (" + rType + ")(" + pType + ")ctx.decryptLong(ct.handle());");
+                    out.println("            long v = ctx.decryptLong(ct.handle());");
+                    emitBfvRangeCheck(out, pType, "v", "field '" + f.name() + "'", "            ");
+                    out.println("            return (" + rType + ")(" + pType + ")v;");
                     out.println("        }");
                     out.println("    }");
                 }
@@ -1047,7 +1088,9 @@ public class HomomorphicProcessor extends AbstractProcessor {
                     // cast truncates toward zero, so about half of all decrypts lost one.
                     out.println("        FheContext ctx = BlindContext.getFheContext();");
                     out.println("        try (FheCiphertextNative ct = FheCiphertextNative.fromBlindCiphertext(ctx, getCiphertext" + f.capName() + "())) {");
-                    out.println("            return (" + rType + ")(" + pType + ")Math.round(ctx.decryptDouble(ct.handle()));");
+                    out.println("            double v = ctx.decryptDouble(ct.handle());");
+                    emitCkksRangeCheck(out, f, pType);
+                    out.println("            return (" + rType + ")(" + pType + ")Math.round(v);");
                     out.println("        }");
                     out.println("    }");
                 }
@@ -1338,6 +1381,46 @@ public class HomomorphicProcessor extends AbstractProcessor {
         out.println(indent + "    throw new ArithmeticException(\"Decrypted value of field '" + f.name()
             + "' does not fit in " + typeLabel + ": a homomorphic add or sub overflowed the field's range\");");
         out.println(indent + "}");
+    }
+
+    /**
+     * The BFV twin of {@link #emitRangeCheck}: refuses a slot value that {@code type} cannot hold.
+     * Two {@code short}s at 30,000 add to 60,000, well inside a slot, and the narrowing cast made it
+     * -5,536. Emitted for {@code byte} and {@code short} only: a slot is about 20 bits, so nothing
+     * it can carry leaves the range of {@code int} or {@code long}.
+     *
+     * @param what the start of the sentence in the message, as it stands inside a string literal
+     */
+    private void emitBfvRangeCheck(PrintWriter out, String type, String value, String what, String indent) {
+        String box = switch (type) {
+            case "byte"  -> "Byte";
+            case "short" -> "Short";
+            default      -> null;
+        };
+        if (box == null) return;
+        out.println(indent + "if (" + value + " < " + box + ".MIN_VALUE || " + value + " > " + box + ".MAX_VALUE) {");
+        out.println(indent + "    throw new ArithmeticException(\"Decrypted value of " + what
+            + " does not fit in " + type + ": a homomorphic operation overflowed the field's range\");");
+        out.println(indent + "}");
+    }
+
+    /**
+     * Refuses a CKKS value whose rounding leaves the integral type. The bounds are half a unit
+     * outside the type's own, matching {@code Math.round}, and the comparison is written so that a
+     * NaN fails it. {@code long} needs it as well: {@code Math.round} saturates there, which would
+     * return {@code Long.MAX_VALUE} for any larger sum.
+     */
+    private void emitCkksRangeCheck(PrintWriter out, FieldModel f, String type) {
+        String box = switch (type) {
+            case "byte"  -> "Byte";
+            case "short" -> "Short";
+            case "int"   -> "Integer";
+            default      -> "Long";
+        };
+        out.println("            if (!(v >= " + box + ".MIN_VALUE - 0.5 && v < " + box + ".MAX_VALUE + 0.5)) {");
+        out.println("                throw new ArithmeticException(\"Decrypted value of field '" + f.name()
+            + "' does not fit in " + type + ": a homomorphic operation overflowed the field's range\");");
+        out.println("            }");
     }
 
     private void emitDecryptAsync(PrintWriter out, FieldModel f) {
