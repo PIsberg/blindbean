@@ -40,6 +40,11 @@ encrypted fields in production.
   decrypt calls. If that is in scope, isolate the key-holding process and do
   not expose its per-operation latency (and note SEAL's BFV/CKKS are likewise
   not hardened against local micro-architectural side channels).
+  `-Dblindbean.paillier.crt=true` makes this weaker in exchange for decrypts
+  that are about 3.6x faster: it computes modulo the secret primes, so someone
+  who can both choose ciphertexts and time their decryption can work towards the
+  key itself. It is off by default. Leave it off in any service that decrypts on
+  request; `load-tests/results/0.2.0/paillier-decrypt-crt.md` has the details.
 
 ## Operational rules
 
@@ -264,11 +269,12 @@ modulus degree, or restructure to use fewer multiplies.
 CKKS holds roughly 8-9 correct decimal digits over 1,000 chained additions. Fine
 for signals and ML features; never acceptable for money.
 
-### CKKS depth: you get two multiplies, and the last one narrows the range
+### CKKS depth: you get two multiplies, and a range after the last one
 
-Each CKKS multiply drops its result one level down the modulus chain, and the
-parameters give it two levels. A third chained multiply is refused with an
-`FheException` that says so. `(a*b)*(c*d)` is four factors at depth two, so
+Each CKKS multiply drops its result one level down the modulus chain. Degree 8192
+and scale 2^40 give it two levels; a third chained multiply is refused with an
+`FheException` that says so. Degree 16384 gives seven, for larger ciphertexts
+(1.7 MB) and slower operations. `(a*b)*(c*d)` is four factors at depth two, so
 pairing factors goes further than multiplying them one after another.
 
 Operands may sit at different depths: `a*b + c` and `a*b * c` bring the fresher
@@ -276,11 +282,14 @@ operand to the other's level and scale first. Until `CkksDepthTest` they failed
 with "fhe_add returned NULL", which left the generated `addX(double)` unusable
 after any `mulX`.
 
-After the second multiply a single encrypted `double` must stay within ±524,288
-(2^19), at the default scale of 2^40. Past that it wraps, and **nothing detects
-it**: 1,000 × 1,000 × 1 decrypts as -48,576. After one multiply the limit is about
-2^59, which is not a practical concern. Scale the inputs down, or decrypt and
-re-encrypt between the two multiplies.
+After the last multiply a single encrypted `double` must stay within about
+±1.37e11 (2^37). Past that it wraps, and **nothing detects it**: 2e11 decrypts as
+about -7.5e10. The range is the same at every scale and degree. While a level is
+left it is far larger (2^77 after one of two multiplies). If results can get
+there, scale the inputs down, or decrypt and re-encrypt before the last multiply.
+
+The scale must be between 2^30 and 2^60. The modulus chain is derived from it;
+`load-tests/results/0.2.0/ckks-modulus-chain.md` explains how and what it costs.
 
 ### Ciphertext expansion
 
@@ -340,11 +349,10 @@ single context serializes its native calls — for throughput, use one context
 per worker rather than sharing one across many threads.
 
 Initialise the context on the calling thread before starting async work.
-`BlindContext.getPaillier()` generates a key pair when a platform thread has
-none, and logs a WARNING, because only that thread holds the key. On a virtual
-thread, where `BlindAsync` runs every task, it throws `IllegalStateException`:
-the key would be discarded with the task, and before this check an async encrypt
-without a context completed normally and stored a ciphertext nobody could read.
+`BlindContext.getPaillier()` never generates a key: on a thread without a context
+it throws `IllegalStateException`. It used to generate one that only that thread
+held, so an encrypt without `init()` or `loadKeys()` completed normally and
+stored a ciphertext that nobody could read once the thread or the process ended.
 `BlindRotation.fromCurrent(target)` likewise refuses a thread with no context
 rather than inventing a source key.
 

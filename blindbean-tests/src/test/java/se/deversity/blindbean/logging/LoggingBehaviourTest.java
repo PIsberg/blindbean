@@ -217,27 +217,21 @@ class LoggingBehaviourTest {
             "the warning must say how many values are stranded: " + warnings.get(0));
     }
 
-    /**
-     * An implicitly generated key lives on one thread and is lost with it. It used to be announced
-     * at DEBUG, so the operator's first sign was data that no longer decrypted after a restart.
-     */
+    /** Opting out of the safer decryption is a security choice, so the log has to show it was made. */
     @Test
-    void generatingAnImplicitKeyWarnsOncePerThread() {
-        BlindContext.clear();
-        logs.clear();
+    void crtDecryptionAnnouncesItselfAndOnlyWhenOn() {
+        new PaillierMath(KEYS);
+        assertFalse(String.join("\n", logs.messagesAt(Level.INFO)).contains("CRT"), "off by default, so silent");
 
-        BlindContext.getPaillier();
-        BlindContext.getPaillier();
-
-        List<String> warnings = logs.messagesAt(Level.WARNING);
-        assertEquals(1, warnings.size(), "expected exactly one WARNING, got: " + warnings);
-        assertTrue(warnings.get(0).contains("BlindContext.init()"),
-            "the warning must name the fix: " + warnings.get(0));
-
-        logs.clear();
-        BlindContext.init(KEYS);
-        BlindContext.getPaillier();
-        assertTrue(logs.messagesAt(Level.WARNING).isEmpty(), "an explicit key is not a warning");
+        System.setProperty("blindbean.paillier.crt", "true");
+        try {
+            new PaillierMath(KEYS);
+        } finally {
+            System.clearProperty("blindbean.paillier.crt");
+        }
+        List<String> crt = logs.messagesAt(Level.INFO).stream().filter(m -> m.contains("CRT")).toList();
+        assertEquals(1, crt.size(), "expected one line, got: " + crt);
+        assertTrue(crt.get(0).contains("blindbean.paillier.crt"), "it must name the switch: " + crt.get(0));
     }
 
     /** A closed-without-rotating session is routine teardown and must stay quiet. */

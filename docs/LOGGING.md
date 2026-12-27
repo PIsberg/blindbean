@@ -77,15 +77,14 @@ re-encrypt is the generation handover in the same four lines.
   will not
 - a BFV decrypt refused outright on an exhausted budget
 - a native key import that failed and left a half-built context to close
-- a key pair generated implicitly because a platform thread used Paillier before
-  `BlindContext.init()` or `loadKeys()` (only that thread holds it, so what it encrypts is
-  unreadable once the thread ends; a virtual thread is refused with an exception instead)
+- `blindbean.paillier.crt=true` on a key whose primes could not be recovered, so decrypts stay on the
+  slower default formula
 
 **ERROR** is for environment faults the application cannot fix at runtime, currently the native FHE
 library failing to load.
 
 Exceptions are not logged where they are thrown and propagated; the caller already has them. The
-exceptions to that rule are the four cases above, where an operator watching logs should see the
+exceptions to that rule are the cases above, where an operator watching logs should see the
 event even when the caller catches it.
 
 ## What is never logged, at any level

@@ -17,13 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code getPaillier()} generates a key pair when the thread has none. On a virtual thread that key
- * is lost with the thread, so whatever it encrypted can never be read again.
+ * {@code getPaillier()} never generates a key. It used to, for any thread that had none, and the key
+ * was lost with the thread, so whatever it encrypted could never be read again.
  *
  * <p>The way in was forgetting {@code BlindContext.init()} (or calling it on another thread) before
  * an async wrapper call: the future completed normally, the entity held a well-formed ciphertext,
@@ -57,16 +56,30 @@ class ImplicitKeyTest {
     }
 
     @Test
-    void anyVirtualThreadIsRefusedNotOnlyBlindAsyncs() throws Exception {
-        AtomicReference<Throwable> seen = new AtomicReference<>();
-        Thread.ofVirtual().start(() -> {
-            try {
-                BlindContext.getPaillier();
-            } catch (IllegalStateException e) {
-                seen.set(e);
-            }
-        }).join();
-        assertNotNull(seen.get(), "a virtual thread must not get an implicit key");
+    void everyThreadIsRefusedNotOnlyBlindAsyncs() throws Exception {
+        // A pooled platform thread lives longer than a virtual one and loses its key all the same,
+        // at the next restart. (#297)
+        for (Thread.Builder builder : new Thread.Builder[] {Thread.ofVirtual(), Thread.ofPlatform()}) {
+            AtomicReference<Throwable> seen = new AtomicReference<>();
+            builder.start(() -> {
+                try {
+                    BlindContext.getPaillier();
+                } catch (IllegalStateException e) {
+                    seen.set(e);
+                }
+            }).join();
+            assertNotNull(seen.get(), "no thread may get an implicit key: " + builder);
+        }
+    }
+
+    @Test
+    void theRefusalInstallsNothingAndNamesTheWaysOut() {
+        for (int i = 0; i < 2; i++) {
+            IllegalStateException e = assertThrows(IllegalStateException.class, BlindContext::getPaillier);
+            assertTrue(e.getMessage().contains("BlindContext.init"), e.getMessage());
+            assertTrue(e.getMessage().contains("loadKeys"), e.getMessage());
+            assertNull(BlindContext.snapshot().paillier(), "a refused call must not leave a key behind");
+        }
     }
 
     @Test
@@ -83,13 +96,6 @@ class ImplicitKeyTest {
     @Test
     void anAsyncTaskThatNeverTouchesPaillierNeedsNoContext() throws Exception {
         assertEquals("ok", BlindAsync.supplyAsync(() -> "ok").get());
-    }
-
-    @Test
-    void aPlatformThreadStillGetsTheImplicitKeyAndKeepsIt() {
-        // Documented behaviour, unchanged: the key stays on the thread and can be exported from it.
-        PaillierMath first = BlindContext.getPaillier();
-        assertSame(first, BlindContext.getPaillier());
     }
 
     @Test

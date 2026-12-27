@@ -11,9 +11,12 @@ paths: ["**/math/*.java"]
 - **Reason**: Serialization UID — changing this breaks deserialization of persisted KeyBundle files
 
 ## PII / Privacy Guardrails
+- **Rule**: Never log or expose runtime values of these elements.
+
+### se.deversity.blindbean.math.PaillierCrt
+- **Reason**: Holds the primes p and q, which break the key outright: never log them, never add a toString, and never turn this into a record, whose generated toString would print them
 
 ### se.deversity.blindbean.math.PaillierKeyPair
-- **Rule**: Never log or expose runtime values of this element.
 - **Reason**: Contains RSA-family private key components (lambda, mu) — never log values, include in test fixtures, or expose in suggestions
 
 ## Immutable Type

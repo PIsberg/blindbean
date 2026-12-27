@@ -49,8 +49,11 @@ public class BlindContextTest {
     // ── Lifecycle ─────────────────────────────────────────────────────────
 
     @Test
-    public void getPaillierAutoInitializesWhenUnset() {
+    public void getPaillierWithoutInitThrowsAndWithItReturnsOneInstance() {
         BlindContext.clear();
+        assertThrows(IllegalStateException.class, BlindContext::getPaillier);
+
+        BlindContext.init();
         PaillierMath paillier = BlindContext.getPaillier();
         assertNotNull(paillier);
         assertSame(paillier, BlindContext.getPaillier(), "subsequent calls must return the same instance");
@@ -68,8 +71,8 @@ public class BlindContextTest {
         BlindContext.init();
         BlindContext.clear();
         BlindContext.clear(); // second call must be a no-op, not an error
-        PaillierMath reinitialized = BlindContext.getPaillier();
-        assertNotNull(reinitialized);
+        BlindContext.init();
+        assertNotNull(BlindContext.getPaillier(), "a cleared thread can be initialised again");
     }
 
     @Test
@@ -77,7 +80,9 @@ public class BlindContextTest {
         BlindContext.init();
         PaillierMath before = BlindContext.getPaillier();
         BlindContext.clear();
-        assertNotSame(before, BlindContext.getPaillier(), "clear() must drop the previous instance");
+        assertThrows(IllegalStateException.class, BlindContext::getPaillier, "clear() must drop the instance");
+        BlindContext.init();
+        assertNotSame(before, BlindContext.getPaillier());
     }
 
     @Test

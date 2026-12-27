@@ -29,8 +29,21 @@ public class PaillierMath {
      */
     private static final System.Logger LOG = System.getLogger(PaillierMath.class.getName());
 
+    /**
+     * Set {@code -Dblindbean.paillier.crt=true} to decrypt modulo the secret primes: about 3.6x
+     * faster, and off by default because its timing then depends on them. Only for a process where
+     * nobody who can submit ciphertexts can also time their decryption. See {@link PaillierCrt}.
+     *
+     * <p>Read when an instance is created, so {@code BlindContext.init()} and {@code loadKeys()} pick
+     * it up. Any value other than {@code true} means off.
+     */
+    static final String CRT_PROPERTY = "blindbean.paillier.crt";
+
     private final SecureRandom random = new SecureRandom();
     private final PaillierKeyPair keyPair;
+
+    /** Null unless {@link #CRT_PROPERTY} asked for it: decryption then uses the default formula. */
+    private final @Nullable PaillierCrt crt;
 
     /**
      * This key generation's fingerprint, stamped into every ciphertext it produces and checked on
@@ -53,6 +66,21 @@ public class PaillierMath {
         this.keyTag = KeyTag.derive(keyPair.getN().toByteArray());
         this.maxPlaintext = keyPair.getN().shiftRight(1);
         this.minPlaintext = maxPlaintext.negate();
+        this.crt = Boolean.getBoolean(CRT_PROPERTY) ? PaillierCrt.of(keyPair) : null;
+        if (crt != null) {
+            LOG.log(System.Logger.Level.INFO,
+                "Paillier CRT decryption is on for keyTag {0} ({1}=true): faster, but decrypt timing depends "
+                + "on the secret primes", hexTag(), CRT_PROPERTY);
+        } else if (Boolean.getBoolean(CRT_PROPERTY)) {
+            LOG.log(System.Logger.Level.WARNING,
+                "{1}=true has no effect for keyTag {0}: its primes could not be recovered. Decrypting with "
+                + "the default formula", hexTag(), CRT_PROPERTY);
+        }
+    }
+
+    /** Whether this instance decrypts with {@link PaillierCrt}. For tests. */
+    boolean usesCrt() {
+        return crt != null;
     }
 
     public PaillierKeyPair getKeyPair() {
@@ -143,16 +171,10 @@ public class PaillierMath {
         // c^lambda = 1 (mod n) holds for any c coprime to n, so L() divides exactly and the
         // wrong key yields a plausible wrong plaintext rather than an error.
         BigInteger cipher = cipherValue(c, "decrypt this ciphertext");
-
-        // m = L(c^lambda mod n^2) * mu mod n
-        BigInteger u = cipher.modPow(keyPair.getLambda(), keyPair.getN2());
-        // c^lambda = 1 (mod n) for every unit c, so L()'s division is exact for every real
-        // ciphertext. A remainder means c shares a factor with n: not something encrypt() produced.
-        BigInteger[] l = u.subtract(BigInteger.ONE).divideAndRemainder(keyPair.getN());
-        if (l[1].signum() != 0) {
+        BigInteger plain = crt != null ? crt.decrypt(cipher) : decryptModN2(cipher);
+        if (plain == null) {
             throw notACiphertext("decrypt this ciphertext", "the value shares a factor with the modulus", null);
         }
-        BigInteger plain = l[0].multiply(keyPair.getMu()).mod(keyPair.getN());
         if (LOG.isLoggable(System.Logger.Level.DEBUG)) {
             LOG.log(System.Logger.Level.DEBUG,
                 "Paillier decrypt: ciphertext {0} bytes, residue {1} bits, keyTag {2}",
@@ -237,6 +259,15 @@ public class PaillierMath {
                 + "decrypt to a different value. A String or byte[] field holds at most "
                 + (modulusBits - 3) / 8 + " bytes; split larger values, or use a larger modulus.");
         }
+    }
+
+    /** The default decryption: m = L(c^lambda mod n^2) * mu mod n. Null if c shares a factor with n. */
+    private @Nullable BigInteger decryptModN2(BigInteger cipher) {
+        BigInteger u = cipher.modPow(keyPair.getLambda(), keyPair.getN2());
+        // c^lambda = 1 (mod n) for every unit c, so L()'s division is exact for every real
+        // ciphertext. A remainder means c shares a factor with n: not something encrypt() produced.
+        BigInteger[] l = u.subtract(BigInteger.ONE).divideAndRemainder(keyPair.getN());
+        return l[1].signum() != 0 ? null : l[0].multiply(keyPair.getMu()).mod(keyPair.getN());
     }
 
     /**

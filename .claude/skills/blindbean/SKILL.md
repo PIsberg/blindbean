@@ -270,9 +270,8 @@ CompletableFuture<Long> f3 = BlindAsync.supplyAsync(() -> w.decryptBalance());
 
 `BlindContext` is thread-local, so a task running on another thread has **no context at all** unless
 you carry one over. `BlindAsync` carries the caller's, so call `init()` or `loadKeys()` first; for
-your own threads use `BlindContext.snapshot()` / `restore()`. A virtual thread without a context
-throws `IllegalStateException`. A platform thread without one still generates a *fresh* Paillier key
-and logs a WARNING: only that thread holds the key, so what it writes is unreadable once it ends.
+your own threads use `BlindContext.snapshot()` / `restore()`. A thread without a context
+throws `IllegalStateException` on the first Paillier operation; no key is ever made up for it.
 
 In tests, prefer the JUnit extension over hand-rolled setup — it manages the whole lifecycle. It
 lives in `se.deversity:blindbean-junit`, which the `blindbean` aggregate does **not** include (that
@@ -308,6 +307,10 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   `addX(ciphertext)` on a value you already hold (8.1 ms vs 24 µs at Paillier-2048). In a loop,
   encrypt once and pass the `Ciphertext`. Note also that **subtraction costs ~23× an addition** —
   it is a modular inverse, not a modular multiply, so the two are not symmetric.
+- **Slow Paillier decrypts** (about 8 ms each at 2048 bits) can be made about 3.6x faster with
+  `-Dblindbean.paillier.crt=true`. It is off by default because decrypt timing then depends on the
+  secret primes: fine for batch jobs, wrong for a service where a caller can choose ciphertexts and
+  time the answer.
 - **CKKS is approximate.** `encrypt(3.14159)` then `decrypt` does not return exactly `3.14159`.
   Always assert with a tolerance. Never use CKKS for money or anything requiring an exact value —
   use `BigDecimal` on Paillier for that.
@@ -321,10 +324,10 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   BlindBean **refuses to decrypt** and throws instead. Watch `FheContext.noiseBudget()` as you chain
   operations — the guard tells you that you ran out, not that you are about to. Raise the polynomial
   modulus degree to buy depth. CKKS has no budget; it decays in precision instead.
-- **CKKS depth: two chained multiplies.** A third throws `FheException`. Adding or multiplying a
-  fresh value into a product (`mulX` then `addX`) is fine. After the second multiply a scalar result
-  past ±524,288 wraps and **cannot be detected** (1,000 × 1,000 × 1 decrypts as -48,576), so scale
-  the inputs down or decrypt and re-encrypt in between.
+- **CKKS depth: two chained multiplies** at degree 8192 and scale 2^40, seven at 16384. One more
+  throws `FheException`. Adding or multiplying a fresh value into a product (`mulX` then `addX`) is
+  fine. After the last multiply a scalar result past about ±1.37e11 (2^37) wraps and **cannot be
+  detected**, so scale the inputs down if results can get there. The scale must be 2^30 to 2^60.
 - **Ciphertexts are malleable.** Anyone holding one can add to it. Homomorphic encryption gives you
   *confidentiality*, not integrity or authenticity — if that matters, sign or MAC the value
   separately.
