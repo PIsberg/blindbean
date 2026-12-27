@@ -77,6 +77,8 @@ re-encrypt is the generation handover in the same four lines.
   will not
 - a BFV decrypt refused outright on an exhausted budget
 - a native key import that failed and left a half-built context to close
+- `blindbean.paillier.crt=true` on a key whose primes could not be recovered, so decrypts stay on the
+  slower default formula
 - a key pair generated implicitly because a platform thread used Paillier before
   `BlindContext.init()` or `loadKeys()` (only that thread holds it, so what it encrypts is
   unreadable once the thread ends; a virtual thread is refused with an exception instead)

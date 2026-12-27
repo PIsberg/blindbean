@@ -43,7 +43,8 @@ junit), the native SEAL bridge under `blindbean-fhe/native`, and the release and
 Out of scope, because they are documented limits of the design rather than defects:
 
 - the absence of integrity or authenticity on ciphertexts (the schemes are malleable by design),
-- timing side channels in `BigInteger.modPow` on the pure-Java Paillier path,
+- timing side channels in `BigInteger.modPow` on the pure-Java Paillier path, including the wider one
+  that `-Dblindbean.paillier.crt=true` opts into (that it is off by default is in scope),
 - the CKKS approximation error,
 - vulnerabilities in Microsoft SEAL itself (report those upstream; tell us too if BlindBean's use
   of SEAL makes them reachable).

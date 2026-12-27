@@ -308,6 +308,10 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   `addX(ciphertext)` on a value you already hold (8.1 ms vs 24 µs at Paillier-2048). In a loop,
   encrypt once and pass the `Ciphertext`. Note also that **subtraction costs ~23× an addition** —
   it is a modular inverse, not a modular multiply, so the two are not symmetric.
+- **Slow Paillier decrypts** (about 8 ms each at 2048 bits) can be made about 3.6x faster with
+  `-Dblindbean.paillier.crt=true`. It is off by default because decrypt timing then depends on the
+  secret primes: fine for batch jobs, wrong for a service where a caller can choose ciphertexts and
+  time the answer.
 - **CKKS is approximate.** `encrypt(3.14159)` then `decrypt` does not return exactly `3.14159`.
   Always assert with a tolerance. Never use CKKS for money or anything requiring an exact value —
   use `BigDecimal` on Paillier for that.

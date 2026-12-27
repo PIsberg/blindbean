@@ -40,6 +40,11 @@ encrypted fields in production.
   decrypt calls. If that is in scope, isolate the key-holding process and do
   not expose its per-operation latency (and note SEAL's BFV/CKKS are likewise
   not hardened against local micro-architectural side channels).
+  `-Dblindbean.paillier.crt=true` makes this weaker in exchange for decrypts
+  that are about 3.6x faster: it computes modulo the secret primes, so someone
+  who can both choose ciphertexts and time their decryption can work towards the
+  key itself. It is off by default. Leave it off in any service that decrypts on
+  request; `load-tests/results/0.2.0/paillier-decrypt-crt.md` has the details.
 
 ## Operational rules
 

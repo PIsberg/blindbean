@@ -84,6 +84,10 @@ at ±524,288. Multiplies cost about 1.6x more CPU and ciphertexts are 19% larger
 below predate this. Write-up in
 [`results/0.2.0/ckks-modulus-chain.md`](results/0.2.0/ckks-modulus-chain.md).
 
+**Paillier decrypt** can run about 3.6x faster with `-Dblindbean.paillier.crt=true`, at the price of
+timing that depends on the secret primes. It is off by default. Trade-off and measurements in
+[`results/0.2.0/paillier-decrypt-crt.md`](results/0.2.0/paillier-decrypt-crt.md).
+
 ## What 0.1.0 says — and what you should do about it
 
 Full numbers in [`results/0.1.0/`](results/0.1.0/), charts in
