@@ -217,6 +217,29 @@ class LoggingBehaviourTest {
             "the warning must say how many values are stranded: " + warnings.get(0));
     }
 
+    /**
+     * An implicitly generated key lives on one thread and is lost with it. It used to be announced
+     * at DEBUG, so the operator's first sign was data that no longer decrypted after a restart.
+     */
+    @Test
+    void generatingAnImplicitKeyWarnsOncePerThread() {
+        BlindContext.clear();
+        logs.clear();
+
+        BlindContext.getPaillier();
+        BlindContext.getPaillier();
+
+        List<String> warnings = logs.messagesAt(Level.WARNING);
+        assertEquals(1, warnings.size(), "expected exactly one WARNING, got: " + warnings);
+        assertTrue(warnings.get(0).contains("BlindContext.init()"),
+            "the warning must name the fix: " + warnings.get(0));
+
+        logs.clear();
+        BlindContext.init(KEYS);
+        BlindContext.getPaillier();
+        assertTrue(logs.messagesAt(Level.WARNING).isEmpty(), "an explicit key is not a warning");
+    }
+
     /** A closed-without-rotating session is routine teardown and must stay quiet. */
     @Test
     void abandoningARotationThatDidNothingIsNotAWarning() {

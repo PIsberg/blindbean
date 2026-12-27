@@ -130,10 +130,21 @@ public final class BlindRotation implements AutoCloseable {
      * Rotates from the Paillier keys currently installed on this thread to {@code targetKeys}.
      * The calling thread must already have a Paillier context (see {@link BlindContext#init()}
      * or {@link BlindContext#loadKeys(String)}).
+     *
+     * @throws IllegalStateException if it has none. Going through {@code getPaillier()} would invent
+     *         a source key: unstamped legacy rows would decrypt to garbage under it and be written
+     *         back, validly encrypted, under the target.
      */
     public static BlindRotation fromCurrent(PaillierKeyPair targetKeys) {
         Objects.requireNonNull(targetKeys, "targetKeys must not be null");
-        return paillier(BlindContext.getPaillier().getKeyPair(), targetKeys);
+        PaillierMath source = BlindContext.currentPaillier();
+        if (source == null) {
+            throw new IllegalStateException(
+                "No Paillier context on this thread to rotate from. Load the keys the data was encrypted "
+                + "under with BlindContext.loadKeys(...) (or init(keyPair)) first, or name both key pairs "
+                + "with BlindRotation.paillier(source, target).");
+        }
+        return paillier(source.getKeyPair(), targetKeys);
     }
 
     /** Rotates between two explicit Paillier key generations, independent of the thread context. */

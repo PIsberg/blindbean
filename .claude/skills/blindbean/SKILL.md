@@ -269,8 +269,10 @@ CompletableFuture<Long> f3 = BlindAsync.supplyAsync(() -> w.decryptBalance());
 ```
 
 `BlindContext` is thread-local, so a task running on another thread has **no context at all** unless
-you carry one over — use `BlindContext.snapshot()` / `restore()` across the boundary, or the task
-will silently auto-init a *fresh* Paillier key and write ciphertexts nobody can read.
+you carry one over. `BlindAsync` carries the caller's, so call `init()` or `loadKeys()` first; for
+your own threads use `BlindContext.snapshot()` / `restore()`. A virtual thread without a context
+throws `IllegalStateException`. A platform thread without one still generates a *fresh* Paillier key
+and logs a WARNING: only that thread holds the key, so what it writes is unreadable once it ends.
 
 In tests, prefer the JUnit extension over hand-rolled setup — it manages the whole lifecycle. It
 lives in `se.deversity:blindbean-junit`, which the `blindbean` aggregate does **not** include (that

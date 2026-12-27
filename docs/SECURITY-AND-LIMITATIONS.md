@@ -313,6 +313,15 @@ concurrent FHE work. Native contexts are internally synchronized but a
 single context serializes its native calls — for throughput, use one context
 per worker rather than sharing one across many threads.
 
+Initialise the context on the calling thread before starting async work.
+`BlindContext.getPaillier()` generates a key pair when a platform thread has
+none, and logs a WARNING, because only that thread holds the key. On a virtual
+thread, where `BlindAsync` runs every task, it throws `IllegalStateException`:
+the key would be discarded with the task, and before this check an async encrypt
+without a context completed normally and stored a ciphertext nobody could read.
+`BlindRotation.fromCurrent(target)` likewise refuses a thread with no context
+rather than inventing a source key.
+
 Closing a context (`FheContext.close()`, `BlindContext.clear()`) while other
 threads still use it is safe: each of their calls either completes or throws
 `FheException` ("FheContext has been closed"). Reading a stored ciphertext back
