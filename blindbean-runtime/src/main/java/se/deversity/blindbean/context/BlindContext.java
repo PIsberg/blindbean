@@ -91,32 +91,19 @@ public class BlindContext {
     /**
      * The calling thread's Paillier backend.
      *
-     * <p>A platform thread that has none gets a freshly generated key pair, with a WARNING: that key
-     * exists on this thread only, and unless this thread calls {@link #exportKeys(String)} everything
-     * encrypted under it is unreadable once the thread ends. Call {@link #init()} or
-     * {@link #loadKeys(String)} first rather than relying on it.
+     * <p>Never generates a key. A key made up here would exist on this thread only, so everything
+     * encrypted under it would be unreadable once the thread, or the process, ended.
      *
-     * <p>A virtual thread is refused instead. It is never reused, so the key would be discarded with
-     * the task that generated it, and the ciphertexts it wrote could not be read by anyone.
-     *
-     * @throws IllegalStateException on a virtual thread with no Paillier context
+     * @throws IllegalStateException if this thread has no Paillier context
      */
     public static PaillierMath getPaillier() {
         PaillierMath instance = paillierInstance.get();
         if (instance == null) {
-            Thread thread = Thread.currentThread();
-            if (thread.isVirtual()) {
-                throw new IllegalStateException(
-                    "No Paillier context on this virtual thread, and generating one here would encrypt "
-                    + "under a key that is discarded when the thread ends. Call BlindContext.init(...) or "
-                    + "loadKeys(...) on the calling thread before starting async work (BlindAsync carries "
-                    + "it over), or carry it yourself with BlindContext.snapshot() and restore().");
-            }
-            LOG.log(WARNING, "No Paillier context on thread {0}; generating a key pair that only this thread "
-                + "holds. Unless it is exported from here, everything it encrypts is unreadable once the "
-                + "thread ends. Call BlindContext.init() or loadKeys() first.", thread.getName());
-            init();
-            return paillierInstance.get();
+            throw new IllegalStateException(
+                "No Paillier context on thread '" + Thread.currentThread().getName() + "'. Call "
+                + "BlindContext.loadKeys(...) to use existing keys, or BlindContext.init(...) for new ones, "
+                + "which exportKeys(...) must then save. The context belongs to a thread: BlindAsync carries "
+                + "the caller's over, and any other thread needs BlindContext.snapshot() and restore().");
         }
         return instance;
     }

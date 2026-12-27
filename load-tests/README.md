@@ -157,6 +157,6 @@ kept so nobody re-proposes it.
 
 32 virtual threads × 500 ops: **zero** key bleed, **zero** foreign ciphertexts silently decrypted
 (800/800 correctly refused), and no heap growth across 2,000 native round-trips. `BlindContext` is
-thread-local and `getPaillier()` silently mints a *fresh key* on a thread that has none — so a
-leak here would produce unreadable ciphertexts rather than an exception. The only assertion that
-catches that is "every worker reads back exactly what it wrote", which is what the test does.
+thread-local, and a context leaking from another thread would encrypt under that thread's key without
+an exception. So the test checks before every operation that the context still holds the worker's own
+key, and after it that the worker reads back exactly what it wrote.

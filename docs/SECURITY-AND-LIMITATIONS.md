@@ -349,11 +349,10 @@ single context serializes its native calls — for throughput, use one context
 per worker rather than sharing one across many threads.
 
 Initialise the context on the calling thread before starting async work.
-`BlindContext.getPaillier()` generates a key pair when a platform thread has
-none, and logs a WARNING, because only that thread holds the key. On a virtual
-thread, where `BlindAsync` runs every task, it throws `IllegalStateException`:
-the key would be discarded with the task, and before this check an async encrypt
-without a context completed normally and stored a ciphertext nobody could read.
+`BlindContext.getPaillier()` never generates a key: on a thread without a context
+it throws `IllegalStateException`. It used to generate one that only that thread
+held, so an encrypt without `init()` or `loadKeys()` completed normally and
+stored a ciphertext that nobody could read once the thread or the process ended.
 `BlindRotation.fromCurrent(target)` likewise refuses a thread with no context
 rather than inventing a source key.
 

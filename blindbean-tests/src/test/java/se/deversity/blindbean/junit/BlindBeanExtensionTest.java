@@ -125,13 +125,8 @@ public class BlindBeanExtensionTest {
 
     @Test
     void extensionOnlyAppliesToAnnotatedClasses() {
-        // This method is NOT under @BlindBeanTest, so the extension has not
-        // pre-initialized anything here. getPaillier() lazily self-initializes
-        // by design — clean up after ourselves like any un-managed test must.
-        try {
-            assertNotNull(BlindContext.getPaillier());
-        } finally {
-            BlindContext.clear();
-        }
+        // This method is NOT under @BlindBeanTest, so nothing has initialized a context here,
+        // and getPaillier() says so instead of inventing a key.
+        assertThrows(IllegalStateException.class, BlindContext::getPaillier);
     }
 }
