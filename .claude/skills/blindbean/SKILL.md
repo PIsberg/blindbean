@@ -301,7 +301,9 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   sum, so `decryptX()` on a `byte`/`short`/`int`/`long` field whose homomorphic result left the
   type's range throws `ArithmeticException` naming the field (2,000,000,000 + 2,000,000,000 used to
   come back as -294,967,296). Size the field for the largest total, not the largest input: a running
-  balance of `int` deposits wants `long` or `BigInteger`.
+  balance of `int` deposits wants `long` or `BigInteger`. BFV and CKKS integral fields throw too,
+  but a BFV result past the slot range (±516,000) has already wrapped mod t under encryption, and
+  **that cannot be detected**.
 - **Every plaintext overload costs a full encryption.** `addX(5)` is ~330× more expensive than
   `addX(ciphertext)` on a value you already hold (8.1 ms vs 24 µs at Paillier-2048). In a loop,
   encrypt once and pass the `Ciphertext`. Note also that **subtraction costs ~23× an addition** —

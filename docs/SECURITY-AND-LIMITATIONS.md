@@ -182,6 +182,12 @@ naming the offending slot; `maxSlotValue()` reports the limit. If you need wider
 values, raise the plaintext modulus (at the cost of noise budget) or decompose
 across ciphertexts.
 
+The guard covers what you encrypt, not what you compute. A homomorphic sum or
+product is taken mod `t` under encryption, so 400,000 + 400,000 decrypts as
+-232,193, and the result is an ordinary slot value that nothing can recognise as
+wrapped. Size the inputs so that the largest *result* stays within
+`maxSlotValue()`.
+
 ### Paillier is signed only through `decryptSigned`
 
 Paillier's plaintext space is Z_n. A raw `decrypt` therefore returns a residue in
