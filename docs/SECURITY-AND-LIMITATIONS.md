@@ -301,6 +301,12 @@ concurrent FHE work. Native contexts are internally synchronized but a
 single context serializes its native calls — for throughput, use one context
 per worker rather than sharing one across many threads.
 
+Closing a context (`FheContext.close()`, `BlindContext.clear()`) while other
+threads still use it is safe: each of their calls either completes or throws
+`FheException` ("FheContext has been closed"). Reading a stored ciphertext back
+was the exception until `FheCiphertextSerializationRaceTest`: it called SEAL
+without the context's lock, and a concurrent close crashed the JVM.
+
 ## Reporting
 
 Security reports: use GitHub private vulnerability reporting on this

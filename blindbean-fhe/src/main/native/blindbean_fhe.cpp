@@ -350,6 +350,9 @@ extern "C" int32_t fhe_serialize_ciphertext(FheContext handle, FheCiphertext ctH
         auto* ct  = static_cast<seal::Ciphertext*>(ctHandle);
         if (!ctx || !ct || !out_len) return -1;
 
+        // ctx is null-checked only. Java calls this without the context's lock, so reading ctx here
+        // would race fhe_destroy_context; move the Java call under nativeLock first.
+
         // Serialize to a stringstream first to measure size
         std::ostringstream oss(std::ios::binary);
         ct->save(oss);

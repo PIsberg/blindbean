@@ -659,6 +659,23 @@ public class FheContext implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads a serialized SEAL ciphertext back into a native handle, NULL if SEAL rejects it.
+     *
+     * <p>Runs under {@code nativeLock} because SEAL validates the bytes against this context: a
+     * {@code close()} on another thread used to free the context in the middle of that and crash the
+     * JVM. Package-private; {@link FheCiphertextNative#deserialize} is the public way in.
+     *
+     * @param buf a native segment of {@code len} bytes, filled by the caller so the copy happens
+     *            outside the lock
+     */
+    MemorySegment deserializeCiphertext(MemorySegment buf, long len) {
+        synchronized (nativeLock) {
+            ensureOpen();
+            return FheNativeBridge.fhe_deserialize_ciphertext(handle, buf, len);
+        }
+    }
+
     /** Frees a ciphertext handle. */
     public void freeCiphertext(MemorySegment ct) {
         synchronized (nativeLock) {
