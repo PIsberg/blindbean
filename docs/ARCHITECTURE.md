@@ -179,7 +179,7 @@ We target **128-bit security** based on the parameters recommended by the Homomo
 
   **A slot is not a `long`.** `t` is 20-bit, so a slot holds only ±516,096. SEAL's encoder reduces anything larger **mod t without complaint** — 1,000,000 decrypted as -32,193 — and a single out-of-range entry corrupted *every other slot in the vector*. `FheContext.encryptLongArray` therefore range-checks against `maxSlotValue()` (derived from `fhe_plain_modulus`) and throws rather than encrypting a value it cannot represent. Widening the range means raising the plaintext modulus, at the cost of noise budget.
 
-- **CKKS**: Approximate real arithmetic; auto-relinearizes and rescales to manage depth. Packs `degree/2` reals per ciphertext (complex-conjugate symmetry). **Never use it for money** — `BigDecimal` on Paillier is the exact option.
+- **CKKS**: Approximate real arithmetic; auto-relinearizes and rescales to manage depth, and brings operands of different depth to one level and scale before combining them (`ckks_align` in `blindbean_fhe.cpp`). Packs `degree/2` reals per ciphertext (complex-conjugate symmetry). **Never use it for money** — `BigDecimal` on Paillier is the exact option.
 
 ### Memory & Lifecycle Management
 

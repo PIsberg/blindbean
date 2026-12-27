@@ -88,7 +88,8 @@ BLINDBEAN_API int32_t fhe_decrypt_double_checked(FheContext ctx, FheCiphertext c
 // ============================================================
 
 /** Homomorphically adds two ciphertexts, returning a new ciphertext.
- *  Both ciphertexts must belong to the same context. */
+ *  Both ciphertexts must belong to the same context. CKKS operands of different depth are
+ *  brought to the lower level and its scale on a copy; the same holds for subtract and multiply. */
 BLINDBEAN_API FheCiphertext fhe_add(FheContext ctx, FheCiphertext a, FheCiphertext b);
 
 /** Homomorphically subtracts two ciphertexts, returning a new ciphertext.

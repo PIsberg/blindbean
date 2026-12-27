@@ -528,7 +528,12 @@ public class FheContext implements AutoCloseable {
         return tag.clone();
     }
 
-    /** Homomorphic addition of two ciphertexts. */
+    /**
+     * Homomorphic addition of two ciphertexts.
+     *
+     * <p>CKKS operands may have been multiplied a different number of times: the native side lowers
+     * the fresher one to the other's level and scale on a copy, so {@code a * b + c} works.
+     */
     public MemorySegment add(MemorySegment a, MemorySegment b) {
         synchronized (nativeLock) {
             ensureOpen();
@@ -540,7 +545,7 @@ public class FheContext implements AutoCloseable {
         }
     }
 
-    /** Homomorphic subtraction of two ciphertexts. */
+    /** Homomorphic subtraction of two ciphertexts. CKKS operands may differ in depth, as in {@link #add}. */
     public MemorySegment subtract(MemorySegment a, MemorySegment b) {
         synchronized (nativeLock) {
             ensureOpen();
@@ -558,6 +563,11 @@ public class FheContext implements AutoCloseable {
      * size back to two components, and rescaled (CKKS only) to maintain the scale invariant.
      * Without relinearization, repeated multiplications grow the ciphertext degree and
      * exhaust the noise budget far faster.
+     *
+     * <p>CKKS operands may differ in depth, as in {@link #add}. Each CKKS multiply uses one level of
+     * the modulus chain, which has two at the parameters {@link #ckks} sets.
+     *
+     * @throws FheException if SEAL refuses, which for CKKS usually means the levels are used up
      */
     @AIPerformance
     public MemorySegment multiply(MemorySegment a, MemorySegment b) {
@@ -565,7 +575,12 @@ public class FheContext implements AutoCloseable {
             ensureOpen();
             MemorySegment result = FheNativeBridge.fhe_multiply(handle, a, b);
             if (result.equals(MemorySegment.NULL)) {
-                throw new FheException("fhe_multiply returned NULL");
+                throw new FheException(scheme == Scheme.CKKS
+                    ? "fhe_multiply returned NULL. The usual cause is depth: CKKS allows two chained "
+                        + "multiplications at the default scale, and an operand has already been through "
+                        + "them. Multiply the short factors together first (a*b and c*d, then the two "
+                        + "products), or decrypt and re-encrypt to start over. SEAL's reason is on stderr."
+                    : "fhe_multiply returned NULL");
             }
             // Relinearize: reduces degree-2 ciphertext back to degree-1 (both BFV and CKKS).
             FheNativeBridge.fhe_relinearize(handle, result);

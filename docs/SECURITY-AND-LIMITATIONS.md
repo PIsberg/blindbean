@@ -262,6 +262,24 @@ modulus degree, or restructure to use fewer multiplies.
 CKKS holds roughly 8-9 correct decimal digits over 1,000 chained additions. Fine
 for signals and ML features; never acceptable for money.
 
+### CKKS depth: you get two multiplies, and the last one narrows the range
+
+Each CKKS multiply drops its result one level down the modulus chain, and the
+parameters give it two levels. A third chained multiply is refused with an
+`FheException` that says so. `(a*b)*(c*d)` is four factors at depth two, so
+pairing factors goes further than multiplying them one after another.
+
+Operands may sit at different depths: `a*b + c` and `a*b * c` bring the fresher
+operand to the other's level and scale first. Until `CkksDepthTest` they failed
+with "fhe_add returned NULL", which left the generated `addX(double)` unusable
+after any `mulX`.
+
+After the second multiply a single encrypted `double` must stay within ±524,288
+(2^19), at the default scale of 2^40. Past that it wraps, and **nothing detects
+it**: 1,000 × 1,000 × 1 decrypts as -48,576. After one multiply the limit is about
+2^59, which is not a practical concern. Scale the inputs down, or decrypt and
+re-encrypt between the two multiplies.
+
 ### Ciphertext expansion
 
 A BFV ciphertext is sized by the parameters, not the payload: a single `long`
