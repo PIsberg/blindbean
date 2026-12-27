@@ -8,7 +8,7 @@ encrypted fields in production.
 
 | | Paillier | BFV | CKKS |
 |---|---|---|---|
-| Data | Arbitrary-precision integers | Exact 64-bit integers & `long[]` batches | Approximate reals |
+| Data | Arbitrary-precision integers | Exact integers within about ±516,000, single or batched | Approximate reals |
 | Add / Subtract (ciphertext ⊕ ciphertext) | ✅ | ✅ | ✅ |
 | Multiply (ciphertext ⊗ ciphertext) | ❌ (partially homomorphic) | ✅ | ✅ |
 | Exactness | Exact | Exact | **Approximate** — expect small floating error (scale-dependent) |
@@ -46,8 +46,9 @@ encrypted fields in production.
 ### Noise budget (BFV/CKKS)
 
 Every native ciphertext carries a finite noise budget; each operation —
-especially multiplication — spends some. When it hits zero, **decryption
-returns garbage, not an error**. `FheContext.noiseBudget(ct)` exposes the
+especially multiplication — spends some. When it hits zero the plaintext is
+gone, and BFV decryption is refused with an `FheException` (details under
+"Noise budget" below). `FheContext.noiseBudget(ct)` exposes the
 remaining budget (also surfaced as the `fhe.noise_budget` metric); check it
 in long computation chains and re-encrypt (bootstrap-by-decrypt at a trusted
 point) before it runs out. With the default `polyModulusDegree = 8192`,
@@ -59,7 +60,8 @@ depth; deep circuits need explicit budget management.
 CKKS is approximate by construction: `3.14 + 3.14` decrypts to *≈* `6.28`.
 The `scale` parameter (default 2^40 in the examples) trades precision
 against budget. Never use CKKS for values that must round-trip exactly
-(money in integer cents belongs in BFV or Paillier).
+(money belongs in Paillier: `BigDecimal`, or integer cents as a `long`. Not in
+BFV, whose slots end at about ±516,000, which is 5,160.00 in cents).
 
 ### Parameters are security floors
 
