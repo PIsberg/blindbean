@@ -62,6 +62,22 @@ public class HomomorphicProcessor extends AbstractProcessor {
     /** Immutable model for one @Homomorphic field. */
     private record FieldModel(String name, String capName, Scheme scheme, String typeName, int scale) {}
 
+    /**
+     * Every {@code type()} with an encoding, by canonical name. Anything else is a compile error:
+     * it used to fall through to the scheme's default mapping, so {@code type = UUID.class}
+     * compiled and quietly generated {@code encryptX(BigInteger)}. {@code java.lang.Void} is the
+     * annotation's default and asks for that default mapping on purpose.
+     */
+    private static final Set<String> SUPPORTED_TYPES = Set.of(
+        "java.lang.Void", "void",
+        "byte", "short", "int", "long",
+        "java.lang.Byte", "java.lang.Short", "java.lang.Integer", "java.lang.Long",
+        "float", "double", "java.lang.Float", "java.lang.Double",
+        "boolean", "java.lang.Boolean",
+        "java.lang.String", "java.math.BigInteger", "java.math.BigDecimal", "byte[]",
+        "java.time.Instant", "java.time.LocalDate", "java.time.Duration",
+        "short[]", "int[]", "long[]", "float[]", "double[]");
+
     // ── Type groups ──────────────────────────────────────────────────────────
     // Every supported type is encoded to something a scheme can actually hold: an integer for
     // Paillier, a slot vector for BFV/CKKS. These say which bucket a declared type falls in.
@@ -473,6 +489,26 @@ public class HomomorphicProcessor extends AbstractProcessor {
             boolean isBfv  = (scheme == Scheme.BFV);
             boolean isCkks = (scheme == Scheme.CKKS);
 
+            if (!SUPPORTED_TYPES.contains(typeName)) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                    "@Homomorphic field '" + fieldName + "': " + typeName + " is not a supported type, "
+                    + "so there is no encoding for it. Supported: byte, short, int, long, float, double, "
+                    + "boolean (and their boxed forms), String, BigInteger, BigDecimal, byte[], Instant, "
+                    + "LocalDate, Duration, short[], int[], long[], float[], double[]. Convert to one of "
+                    + "these, or omit type() for the scheme's default.",
+                    field);
+                hadError = true;
+                continue;
+            }
+            if (typeName.equals("java.math.BigInteger") && isFhe) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                    "@Homomorphic field '" + fieldName + "': BigInteger requires Scheme.PAILLIER; a "
+                    + scheme + " slot cannot hold an arbitrary-precision integer. "
+                    + "Change to @Homomorphic(scheme = Scheme.PAILLIER, type = java.math.BigInteger.class).",
+                    field);
+                hadError = true;
+                continue;
+            }
             if (typeName.equals("java.lang.String") && isFhe) {
                 processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
                     "@Homomorphic field '" + fieldName + "': String fields require Scheme.PAILLIER; "

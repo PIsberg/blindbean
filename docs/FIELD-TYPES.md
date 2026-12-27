@@ -15,6 +15,11 @@ holding hex.
 
 The per-type **encoding** column and the consumer-facing scheme-choice guidance live in the bundled `blindbean` skill, which carries the same mapping in more detail — don't duplicate it here.
 
+Any other `type()`, and `BigInteger` on BFV or CKKS, fails the build. It used to fall through to the
+scheme's default mapping, so `type = UUID.class` compiled and generated `encryptX(BigInteger)`.
+Omitting `type()` still asks for that default on purpose. A new type has to be added to
+`HomomorphicProcessor.SUPPORTED_TYPES` as well as to the emitters.
+
 Rules worth knowing before adding another type:
 
 - **Arithmetic is generated only where it means something.** `Instant` and `LocalDate` are *points* —
