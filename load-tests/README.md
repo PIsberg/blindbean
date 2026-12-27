@@ -79,6 +79,11 @@ byte-for-byte identical. Full write-up and the CPU-time before/after in
 [`results/0.2.0/`](results/0.2.0/paillier-encrypt-optimization.md); a new `paillierEncryptLarge` JMH
 benchmark prices the wide-plaintext path the small-int `paillierEncrypt` never exercised.
 
+**CKKS** results have room after the last multiply: a value may reach ±1.37e11 where it used to wrap
+at ±524,288. Multiplies cost about 1.6x more CPU and ciphertexts are 19% larger. The `CKKS` numbers
+below predate this. Write-up in
+[`results/0.2.0/ckks-modulus-chain.md`](results/0.2.0/ckks-modulus-chain.md).
+
 ## What 0.1.0 says — and what you should do about it
 
 Full numbers in [`results/0.1.0/`](results/0.1.0/), charts in

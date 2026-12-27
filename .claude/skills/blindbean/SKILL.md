@@ -321,10 +321,10 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   BlindBean **refuses to decrypt** and throws instead. Watch `FheContext.noiseBudget()` as you chain
   operations — the guard tells you that you ran out, not that you are about to. Raise the polynomial
   modulus degree to buy depth. CKKS has no budget; it decays in precision instead.
-- **CKKS depth: two chained multiplies.** A third throws `FheException`. Adding or multiplying a
-  fresh value into a product (`mulX` then `addX`) is fine. After the second multiply a scalar result
-  past ±524,288 wraps and **cannot be detected** (1,000 × 1,000 × 1 decrypts as -48,576), so scale
-  the inputs down or decrypt and re-encrypt in between.
+- **CKKS depth: two chained multiplies** at degree 8192 and scale 2^40, seven at 16384. One more
+  throws `FheException`. Adding or multiplying a fresh value into a product (`mulX` then `addX`) is
+  fine. After the last multiply a scalar result past about ±1.37e11 (2^37) wraps and **cannot be
+  detected**, so scale the inputs down if results can get there. The scale must be 2^30 to 2^60.
 - **Ciphertexts are malleable.** Anyone holding one can add to it. Homomorphic encryption gives you
   *confidentiality*, not integrity or authenticity — if that matters, sign or MAC the value
   separately.

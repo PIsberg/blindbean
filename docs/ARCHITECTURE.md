@@ -169,7 +169,7 @@ We target **128-bit security** based on the parameters recommended by the Homomo
 | Parameter | BFV (Exact) | CKKS (Approximate) |
 |:----------|:------------|:-------------------|
 | **Poly Modulus Degree** | 8192 | 8192 |
-| **Coeff Modulus** | `BFVDefault` | `{60, 40, 40, 60}` |
+| **Coeff Modulus** | `BFVDefault` | `{39, 39, 40, 40, 60}`, derived from degree and scale (`ckks_modulus_chain`) |
 | **Plain Modulus** | `Batching(8192, 20)` → t = 1,032,193 | N/A |
 | **Scale** | N/A | 2^40 |
 | **Batching slots** | 8192 | **4096** (degree/2) |

@@ -146,7 +146,8 @@ public class BlindContext {
     /**
      * Initializes a CKKS FHE context for the calling thread.
      * @param polyModulusDegree polynomial modulus degree
-     * @param scale CKKS scale parameter (e.g., 2^40)
+     * @param scale CKKS scale parameter, 2^30 to 2^60 (e.g., 2^40). With the degree it decides how many
+     *              multiplies can be chained; see {@link FheContext#ckks}
      */
     public static void initCkks(int polyModulusDegree, double scale) {
         closeExistingFhe();

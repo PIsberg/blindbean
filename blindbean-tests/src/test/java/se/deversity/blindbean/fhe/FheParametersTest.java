@@ -15,10 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>The 128-bit security of these schemes rests on two things: a polynomial modulus degree at or
  * above the {@code 8192} floor (below which the standard's coefficient-modulus tables cannot reach
- * 128 bits), and the coefficient modulus itself — which the native bridge takes from Microsoft
- * SEAL's HomomorphicEncryption.org-standard default for the chosen degree. This test pins the degree
- * floor and the slot geometry that follows from it; the coeff-modulus security is inherited from
- * SEAL's vetted defaults and must not be weakened in the native layer.
+ * 128 bits), and the coefficient modulus itself. For BFV the native bridge takes Microsoft SEAL's
+ * HomomorphicEncryption.org-standard default for the degree; for CKKS it builds a chain that stays
+ * within the same standard's bit bound, and SEAL refuses a context that exceeds it. This test pins
+ * the degree floor and the slot geometry that follows from it.
  */
 @Tag("native")
 @DisplayName("FHE: BFV/CKKS secure parameters and slot geometry")

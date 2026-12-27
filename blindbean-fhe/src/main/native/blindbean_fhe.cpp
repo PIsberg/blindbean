@@ -1,6 +1,7 @@
 #include "blindbean_fhe.h"
 
 #include <seal/seal.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,12 +65,45 @@ extern "C" FheContext fhe_init_bfv(uint32_t poly_modulus_degree) {
     }
 }
 
+// Bits a value has to itself at the last level, sign included: +-2^37, about 1.37e11.
+static constexpr int    kCkksHeadroomBits = 38;
+static constexpr int    kCkksSpecialBits  = 60;
+// The base is two primes rather than one, because a single prime is capped at 60 bits.
+static constexpr size_t kCkksBasePrimes   = 2;
+
+// Builds the CKKS modulus chain {base, base, level, ..., level, special} for a scale.
+//
+// Every multiply consumes one level prime, so those match the scale: a rescale then divides by what
+// the multiply added, and the scale stays put however deep the circuit goes. What is left after the
+// last multiply is the base, and scale + headroom bits there are what keep a result from wrapping.
+// The old fixed {60,40,40,60} left 20 bits at scale 2^40, so 1000 * 1000 * 1 came back as -48,576.
+//
+// The total stays within SEAL's bound for 128-bit security at this degree, the one BFVDefault uses.
+static std::vector<seal::Modulus> ckks_modulus_chain(uint32_t degree, double scale) {
+    // Below 2^30 the noise is visible in the result; above 2^60 no prime can match the scale.
+    // Written so that a NaN fails.
+    if (!(scale >= 1073741824.0 && scale <= 1152921504606846976.0)) {
+        throw std::invalid_argument("CKKS scale must be between 2^30 and 2^60");
+    }
+    const int scaleBits = static_cast<int>(std::lround(std::log2(scale)));
+    const int baseBits  = scaleBits + kCkksHeadroomBits;
+    const int available = seal::CoeffModulus::MaxBitCount(degree) - kCkksSpecialBits - baseBits;
+    const int levels    = available / scaleBits;
+    if (available < 0 || levels < 1) {
+        throw std::invalid_argument("polynomial modulus degree too small for a CKKS multiply at this scale");
+    }
+
+    std::vector<int> bits{ (baseBits + 1) / 2, baseBits / 2 };
+    bits.insert(bits.end(), static_cast<size_t>(levels), scaleBits);
+    bits.push_back(kCkksSpecialBits);
+    return seal::CoeffModulus::Create(degree, bits);
+}
+
 extern "C" FheContext fhe_init_ckks(uint32_t poly_modulus_degree, double scale) {
     try {
         seal::EncryptionParameters parms(seal::scheme_type::ckks);
         parms.set_poly_modulus_degree(poly_modulus_degree);
-        // Use recommended coeff_modulus for 128-bit security at this degree
-        parms.set_coeff_modulus(seal::CoeffModulus::Create(poly_modulus_degree, {60, 40, 40, 60}));
+        parms.set_coeff_modulus(ckks_modulus_chain(poly_modulus_degree, scale));
 
         auto sealCtx = std::make_shared<seal::SEALContext>(parms);
         if (!sealCtx->parameters_set()) {
@@ -347,6 +381,11 @@ extern "C" FheCiphertext fhe_multiply(FheContext handle, FheCiphertext aHandle, 
 
         seal::Ciphertext scratch;
         ckks_align(*ctx, a, b, scratch);
+        // SEAL refuses only when the scale outgrows the modulus. At a small scale it does not, and
+        // the rescale would then spend a base prime, which is the room the result needs.
+        if (ctx->isCkks && ckks_level(*ctx, *a) < kCkksBasePrimes) {
+            throw std::logic_error("no CKKS level left to multiply at");
+        }
 
         // Owned until returned: SEAL reports by throwing, and a raw pointer leaked on every refusal.
         auto result = std::make_unique<seal::Ciphertext>();
