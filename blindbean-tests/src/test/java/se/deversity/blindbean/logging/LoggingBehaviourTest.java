@@ -217,6 +217,23 @@ class LoggingBehaviourTest {
             "the warning must say how many values are stranded: " + warnings.get(0));
     }
 
+    /** Opting out of the safer decryption is a security choice, so the log has to show it was made. */
+    @Test
+    void crtDecryptionAnnouncesItselfAndOnlyWhenOn() {
+        new PaillierMath(KEYS);
+        assertFalse(String.join("\n", logs.messagesAt(Level.INFO)).contains("CRT"), "off by default, so silent");
+
+        System.setProperty("blindbean.paillier.crt", "true");
+        try {
+            new PaillierMath(KEYS);
+        } finally {
+            System.clearProperty("blindbean.paillier.crt");
+        }
+        List<String> crt = logs.messagesAt(Level.INFO).stream().filter(m -> m.contains("CRT")).toList();
+        assertEquals(1, crt.size(), "expected one line, got: " + crt);
+        assertTrue(crt.get(0).contains("blindbean.paillier.crt"), "it must name the switch: " + crt.get(0));
+    }
+
     /** A closed-without-rotating session is routine teardown and must stay quiet. */
     @Test
     void abandoningARotationThatDidNothingIsNotAWarning() {

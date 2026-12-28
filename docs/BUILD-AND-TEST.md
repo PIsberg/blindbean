@@ -21,14 +21,14 @@ cmake --build build-native --config Release
 ./mvnw test -Dtest=FheNativeBridgeTest -Dblindbean.native.path="$PWD/build-native"
 ./mvnw test -Dtest=FheContextTest#guidanceEchoesTheConfiguredPathWhenSet -Dblindbean.native.path="$PWD/build-native"
 
-# JMH benchmarks
-./mvnw clean verify
-java --add-modules jdk.incubator.vector -jar target/benchmarks.jar
+# JMH benchmarks (after the install above; options in load-tests/README.md)
+(cd load-tests && ../mvnw package -DskipTests && java --add-modules jdk.incubator.vector \
+    --enable-native-access=ALL-UNNAMED -Dblindbean.native.path="$PWD/../build-native" -jar target/benchmarks.jar)
 ```
 
 On Windows use `mvnw.cmd` and either omit the flag (the `blindbean-tests` pom defaults it to `${project.basedir}/../build-native/Release`) or pass `"-Dblindbean.native.path=$PWD\build-native\Release"` from PowerShell. MSVC puts artifacts under the config subdir; non-Windows builds do not.
 
-**Rebuild the native library whenever `blindbean_fhe.h` changes.** The Java bridge resolves every native symbol when it loads, so a library older than the jar fails every FHE test with `FheException: Native symbol not found: <name>` (for example `fhe_decrypt_long_checked`, added in #221). Two traps on the way, both seen on Windows: leaving out `-DVCPKG_TARGET_TRIPLET=x64-windows-static` builds SEAL against the dynamic C runtime while the bridge links the static one, and the link fails with `LNK2019: unresolved external symbol __imp_ilogb`; and after a CMake upgrade an existing `build-native` can fail to regenerate ("CMake Configure step failed"), in which case configure into a fresh directory and point `blindbean.native.path` at it.
+**Rebuild the native library whenever anything under `blindbean-fhe/src/main/native/` changes.** A change to `blindbean_fhe.cpp` alone gives no load error, only the old behaviour (a stale library fails `CkksDepthTest`, for example). When the header changed, the Java bridge resolves every native symbol when it loads, so a library older than the jar fails every FHE test with `FheException: Native symbol not found: <name>` (for example `fhe_decrypt_long_checked`, added in #221). Two traps on the way, both seen on Windows: leaving out `-DVCPKG_TARGET_TRIPLET=x64-windows-static` builds SEAL against the dynamic C runtime while the bridge links the static one, and the link fails with `LNK2019: unresolved external symbol __imp_ilogb`; and after a CMake upgrade an existing `build-native` can fail to regenerate ("CMake Configure step failed"), in which case configure into a fresh directory and point `blindbean.native.path` at it.
 
 **The path must be absolute.** Surefire forks with `blindbean-tests/` as its working directory, so a relative `build-native` resolves to `blindbean-tests/build-native`, which does not exist. A set `blindbean.native.path` that lacks the library fails with an `FheException` naming the directory it resolved to; it never falls back to another location, and BlindBean never searches the working directory (`src/main/native/`, `build-native/`), which older versions did (#254). With the property unset, only the absolute entries of `java.library.path` are searched. See `SECURITY-AND-LIMITATIONS.md` "Native library loading". `JAVA_HOME` must point at a JDK 25 or 26 install — if it points at an older one, surefire forks that JVM and the run dies on a "class file version" error. To build at the lower level explicitly (what the CI matrix's 25 leg does), add `-Dmaven.compiler.release=25`.
 

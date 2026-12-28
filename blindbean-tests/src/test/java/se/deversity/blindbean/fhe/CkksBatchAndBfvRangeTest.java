@@ -122,6 +122,19 @@ public class CkksBatchAndBfvRangeTest {
     }
 
     @Test
+    public void aSumPastTheSlotRangeWrapsAndNothingCanDetectIt() {
+        // A documented limit, pinned so the docs stay honest. Encryption refuses a value outside the
+        // slot range, but a sum is computed under encryption, mod t, and the wrapped result is an
+        // ordinary slot value: 400,000 + 400,000 comes back as 800,000 - t.
+        BlindContext.initBfv(8192);
+        FheContext ctx = BlindContext.getFheContext();
+        try (var a = new FheCiphertextNative(ctx.encryptLong(400_000), ctx);
+             var sum = new FheCiphertextNative(ctx.add(a.handle(), a.handle()), ctx)) {
+            assertEquals(800_000 - ctx.plainModulus(), ctx.decryptLong(sum.handle()));
+        }
+    }
+
+    @Test
     public void scalarValuesAtTheSlotBoundaryStillRoundTrip() {
         BlindContext.initBfv(8192);
         FheContext ctx = BlindContext.getFheContext();

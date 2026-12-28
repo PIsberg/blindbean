@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit;
 public class CryptoHotPathBenchmark {
 
     private PaillierMath paillier;
+    /** Same key as {@link #paillier}, decrypting with {@code -Dblindbean.paillier.crt=true}. */
+    private PaillierMath paillierCrt;
     private Ciphertext pA, pB;
     /** A near-modulus-width plaintext — what a String or byte[] field actually encodes to. */
     private BigInteger largeM;
@@ -50,6 +52,9 @@ public class CryptoHotPathBenchmark {
     public void setup() {
         // 2048 = the production default, so these numbers mean something.
         paillier = new PaillierMath(new PaillierKeyPair(2048));
+        System.setProperty("blindbean.paillier.crt", "true");   // read when the instance is created
+        paillierCrt = new PaillierMath(paillier.getKeyPair());
+        System.clearProperty("blindbean.paillier.crt");
         pA = paillier.encrypt(BigInteger.valueOf(1234L));
         pB = paillier.encrypt(BigInteger.valueOf(5678L));
         // A wide plaintext (~n/4, so a couple of bits under the modulus width) stands in for a
@@ -96,6 +101,12 @@ public class CryptoHotPathBenchmark {
     @Benchmark
     public BigInteger paillierDecrypt() {
         return paillier.decryptSigned(pA);
+    }
+
+    /** The opt-in path, off by default. See {@code results/0.2.0/paillier-decrypt-crt.md} for why. */
+    @Benchmark
+    public BigInteger paillierDecryptCrt() {
+        return paillierCrt.decryptSigned(pA);
     }
 
     /** Addition is a modular multiply: cheap, and the reason Paillier is worth having. */

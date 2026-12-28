@@ -4,6 +4,7 @@ import com.example.entity.NumericEntity;
 import com.example.entity.NumericEntityBlindWrapper;
 import se.deversity.blindbean.context.BlindContext;
 import se.deversity.blindbean.fhe.FheContext;
+import se.deversity.blindbean.math.PaillierMath;
 import se.deversity.blindbean.annotations.Scheme;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class NumericTypeTest {
 
+    private static PaillierMath paillier;
     private static FheContext bfv;
     private static FheContext ckks;
 
@@ -20,12 +22,16 @@ public class NumericTypeTest {
     static void setup() {
         bfv = FheContext.bfv(8192);
         ckks = FheContext.ckks(8192, Math.pow(2.0, 40));
-        BlindContext.restore(new BlindContext.Snapshot(null, bfv)); // Default FHE context
-        // Paillier is initialized by default in BlindContext
+        // A snapshot replaces both halves of the context, so each one below names the Paillier keys
+        // too: a null there means "none", and no key is ever generated to fill it.
+        BlindContext.init();
+        paillier = BlindContext.getPaillier();
+        BlindContext.restore(new BlindContext.Snapshot(paillier, bfv)); // Default FHE context
     }
 
     @AfterAll
     static void cleanup() {
+        BlindContext.clear();
         if (bfv != null) bfv.close();
         if (ckks != null) ckks.close();
     }
@@ -53,7 +59,7 @@ public class NumericTypeTest {
 
         // 5. Float (CKKS)
         // Note: CKKS needs the CKKS context to be current
-        BlindContext.restore(new BlindContext.Snapshot(null, ckks));
+        BlindContext.restore(new BlindContext.Snapshot(paillier, ckks));
         wrapper.encryptFloatVal(3.14f);
         // Compare with epsilon due to CKKS approximation
         assertTrue(Math.abs(3.14f - wrapper.decryptFloatVal()) < 0.01);
@@ -74,7 +80,7 @@ public class NumericTypeTest {
         assertEquals(30, wrapper.decryptIntVal());
 
         // Long (BFV) addition
-        BlindContext.restore(new BlindContext.Snapshot(null, bfv));
+        BlindContext.restore(new BlindContext.Snapshot(paillier, bfv));
         wrapper.encryptLongVal(100L);
         wrapper.addLongVal(50L);
         assertEquals(150L, wrapper.decryptLongVal());

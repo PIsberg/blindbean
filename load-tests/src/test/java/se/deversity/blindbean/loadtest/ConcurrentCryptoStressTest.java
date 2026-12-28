@@ -24,11 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Sustained concurrent load against the two things in this library that load actually breaks.
  *
- * <p><b>1. BlindContext is thread-local.</b> That is a design choice with teeth: a thread with no
- * context does not fail — {@code getPaillier()} silently mints a <em>fresh key pair</em>. So a
- * concurrency bug here does not surface as an exception; it surfaces as ciphertexts encrypted under
- * a key nobody has. This test asserts every worker decrypts exactly what it wrote, which is the only
- * observation that catches it.
+ * <p><b>1. BlindContext is thread-local.</b> A thread with no context is refused, but a thread that
+ * picked up another thread's context would not be: it would encrypt under a key that is not its own,
+ * and even read its own values back. So every operation asks for the context again and checks that
+ * it still holds the key this worker installed, as well as that the value survives the round trip.
  *
  * <p><b>2. FheCiphertextNative owns native memory.</b> Handles are freed on close, and the core
  * suite audits for double-free. Under sustained load the failure mode is the other one: a leak that
@@ -50,9 +49,9 @@ class ConcurrentCryptoStressTest {
     @Test
     void everyThreadDecryptsWhatItWroteUnderItsOwnKeys() throws Exception {
         REPORT.section("Thread-local key isolation under load",
-            "A thread with no context does not fail — getPaillier() mints a FRESH key. A leak "
-          + "across threads therefore produces ciphertexts nobody can read, silently. The only "
-          + "assertion that catches it is: every worker reads back exactly what it wrote.");
+            "A context leaking across threads would encrypt under another thread's key without any "
+          + "error. Every operation therefore checks that the context still holds the worker's own "
+          + "key, and that the worker reads back exactly what it wrote.");
         REPORT.columns("Threads", "Ops/thread", "Total ops", "Wall (ms)", "Ops/sec", "Mismatches");
 
         var errors = new ConcurrentLinkedQueue<String>();
@@ -67,10 +66,15 @@ class ConcurrentCryptoStressTest {
                 try {
                     start.await();
                     // Each worker installs its OWN key generation.
-                    BlindContext.init(new PaillierKeyPair(1024));   // 1024: load-test speed only
-                    PaillierMath mine = BlindContext.getPaillier();
+                    var own = new PaillierKeyPair(1024);   // 1024: load-test speed only
+                    BlindContext.init(own);
 
                     for (int i = 0; i < OPS_PER_THREAD; i++) {
+                        PaillierMath mine = BlindContext.getPaillier();
+                        if (mine.getKeyPair() != own) {
+                            mismatches.incrementAndGet();
+                            errors.add("thread " + id + " op " + i + ": holds another thread's key");
+                        }
                         BigInteger v = BigInteger.valueOf((long) id * 1_000_000 + i);
                         Ciphertext ct = mine.encrypt(v);
                         BigInteger back = mine.decryptSigned(ct);

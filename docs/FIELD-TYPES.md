@@ -15,6 +15,11 @@ holding hex.
 
 The per-type **encoding** column and the consumer-facing scheme-choice guidance live in the bundled `blindbean` skill, which carries the same mapping in more detail — don't duplicate it here.
 
+Any other `type()`, and `BigInteger` on BFV or CKKS, fails the build. It used to fall through to the
+scheme's default mapping, so `type = UUID.class` compiled and generated `encryptX(BigInteger)`.
+Omitting `type()` still asks for that default on purpose. A new type has to be added to
+`HomomorphicProcessor.SUPPORTED_TYPES` as well as to the emitters.
+
 Rules worth knowing before adding another type:
 
 - **Arithmetic is generated only where it means something.** `Instant` and `LocalDate` are *points* —
@@ -32,6 +37,11 @@ Rules worth knowing before adding another type:
   homomorphically used to decrypt as -294,967,296. The ciphertext is untouched, so widening the
   field type (or reading it as `BigInteger`) recovers the exact value. `LocalDate` applies the same
   check against `long`, and `Instant`/`Duration` against `long` seconds.
+- **BFV and CKKS integral fields refuse it too.** `byte`, `short` and `short[]` on BFV, and
+  `byte`/`short`/`int`/`long` on CKKS, throw the same `ArithmeticException` (naming the slot for an
+  array). They used to narrow with a cast: two `short` fields at 30,000 decrypted as -5,536. What no
+  check can catch is a BFV sum past the slot range itself (about ±516,000): it is computed mod t
+  under encryption and comes back as an ordinary, wrong slot value.
 - **`Instant` and `Duration` are exact to the nanosecond.** They encode as nanoseconds
   (`seconds * 10^9 + nano`), so `Instant.now()` and `Duration.ofNanos(1500)` round-trip exactly; they
   used to encode as milliseconds and silently drop the rest. Nothing in a Paillier ciphertext says

@@ -1,10 +1,13 @@
 #include "blindbean_fhe.h"
 
 #include <seal/seal.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 // ============================================================
@@ -62,12 +65,45 @@ extern "C" FheContext fhe_init_bfv(uint32_t poly_modulus_degree) {
     }
 }
 
+// Bits a value has to itself at the last level, sign included: +-2^37, about 1.37e11.
+static constexpr int    kCkksHeadroomBits = 38;
+static constexpr int    kCkksSpecialBits  = 60;
+// The base is two primes rather than one, because a single prime is capped at 60 bits.
+static constexpr size_t kCkksBasePrimes   = 2;
+
+// Builds the CKKS modulus chain {base, base, level, ..., level, special} for a scale.
+//
+// Every multiply consumes one level prime, so those match the scale: a rescale then divides by what
+// the multiply added, and the scale stays put however deep the circuit goes. What is left after the
+// last multiply is the base, and scale + headroom bits there are what keep a result from wrapping.
+// The old fixed {60,40,40,60} left 20 bits at scale 2^40, so 1000 * 1000 * 1 came back as -48,576.
+//
+// The total stays within SEAL's bound for 128-bit security at this degree, the one BFVDefault uses.
+static std::vector<seal::Modulus> ckks_modulus_chain(uint32_t degree, double scale) {
+    // Below 2^30 the noise is visible in the result; above 2^60 no prime can match the scale.
+    // Written so that a NaN fails.
+    if (!(scale >= 1073741824.0 && scale <= 1152921504606846976.0)) {
+        throw std::invalid_argument("CKKS scale must be between 2^30 and 2^60");
+    }
+    const int scaleBits = static_cast<int>(std::lround(std::log2(scale)));
+    const int baseBits  = scaleBits + kCkksHeadroomBits;
+    const int available = seal::CoeffModulus::MaxBitCount(degree) - kCkksSpecialBits - baseBits;
+    const int levels    = available / scaleBits;
+    if (available < 0 || levels < 1) {
+        throw std::invalid_argument("polynomial modulus degree too small for a CKKS multiply at this scale");
+    }
+
+    std::vector<int> bits{ (baseBits + 1) / 2, baseBits / 2 };
+    bits.insert(bits.end(), static_cast<size_t>(levels), scaleBits);
+    bits.push_back(kCkksSpecialBits);
+    return seal::CoeffModulus::Create(degree, bits);
+}
+
 extern "C" FheContext fhe_init_ckks(uint32_t poly_modulus_degree, double scale) {
     try {
         seal::EncryptionParameters parms(seal::scheme_type::ckks);
         parms.set_poly_modulus_degree(poly_modulus_degree);
-        // Use recommended coeff_modulus for 128-bit security at this degree
-        parms.set_coeff_modulus(seal::CoeffModulus::Create(poly_modulus_degree, {60, 40, 40, 60}));
+        parms.set_coeff_modulus(ckks_modulus_chain(poly_modulus_degree, scale));
 
         auto sealCtx = std::make_shared<seal::SEALContext>(parms);
         if (!sealCtx->parameters_set()) {
@@ -247,16 +283,69 @@ extern "C" int32_t fhe_decrypt_double_checked(FheContext handle, FheCiphertext c
 // Homomorphic Operations
 // ============================================================
 
+static size_t ckks_level(const BlindBeanContext& ctx, const seal::Ciphertext& ct) {
+    auto data = ctx.sealCtx->get_context_data(ct.parms_id());
+    if (!data) throw std::invalid_argument("ciphertext does not belong to this context's parameters");
+    return data->chain_index();
+}
+
+// A CKKS multiply rescales, which drops the product one level down the modulus chain and leaves it
+// at scale^2/q rather than scale. SEAL combines two ciphertexts only at the same level and, for add
+// and sub, the same scale, so a product and a fresh ciphertext do not mix. This lowers whichever
+// operand is higher to the other's level and scale.
+//
+// The scale is corrected, not relabelled: multiply by 1.0 encoded at the scale that makes the
+// following rescale land on the target. Overwriting scale() alone is the usual shortcut and it
+// changes the value by the relative distance between the scale and the prime.
+//
+// Every path to a level therefore ends at one scale per level, which is what lets (a*b)*(c*d) and
+// (a*b)*c be added. Works on scratch; the caller's ciphertexts are never touched.
+static void ckks_align(const BlindBeanContext& ctx, const seal::Ciphertext*& a,
+                       const seal::Ciphertext*& b, seal::Ciphertext& scratch) {
+    if (!ctx.isCkks) return;
+    const size_t levelA = ckks_level(ctx, *a);
+    const size_t levelB = ckks_level(ctx, *b);
+    if (levelA == levelB) return;
+
+    const seal::Ciphertext*& higher = levelA > levelB ? a : b;
+    const seal::Ciphertext&  target = levelA > levelB ? *b : *a;
+    const size_t targetLevel        = levelA > levelB ? levelB : levelA;
+
+    auto above = ctx.sealCtx->get_context_data(higher->parms_id());
+    while (above->chain_index() > targetLevel + 1) above = above->next_context_data();
+    ctx.evaluator->mod_switch_to(*higher, above->parms_id(), scratch);
+
+    const double prime    = static_cast<double>(above->parms().coeff_modulus().back().value());
+    const double oneScale = target.scale() * prime / scratch.scale();
+    // 1.0 is rounded to a multiple of 1/oneScale, so a small oneScale would be a silent error in
+    // the result. 2^20 keeps it near one part in two million; the default scale gives 2^40.
+    if (!(oneScale >= 1048576.0)) {
+        throw std::logic_error("CKKS scale too small to align operands of different depth");
+    }
+
+    seal::CKKSEncoder encoder(*ctx.sealCtx);
+    seal::Plaintext one;
+    encoder.encode(1.0, above->parms_id(), oneScale, one);
+    ctx.evaluator->multiply_plain_inplace(scratch, one);
+    ctx.evaluator->rescale_to_next_inplace(scratch);
+    scratch.scale() = target.scale();  // equal up to double rounding, and SEAL compares closely
+    higher = &scratch;
+}
+
 extern "C" FheCiphertext fhe_add(FheContext handle, FheCiphertext aHandle, FheCiphertext bHandle) {
     try {
         auto* ctx = static_cast<BlindBeanContext*>(handle);
-        auto* a   = static_cast<seal::Ciphertext*>(aHandle);
-        auto* b   = static_cast<seal::Ciphertext*>(bHandle);
+        const auto* a = static_cast<const seal::Ciphertext*>(aHandle);
+        const auto* b = static_cast<const seal::Ciphertext*>(bHandle);
         if (!ctx || !a || !b) return nullptr;
 
-        auto* result = new seal::Ciphertext();
+        seal::Ciphertext scratch;
+        ckks_align(*ctx, a, b, scratch);
+
+        // Owned until returned: SEAL reports by throwing, and a raw pointer leaked on every refusal.
+        auto result = std::make_unique<seal::Ciphertext>();
         ctx->evaluator->add(*a, *b, *result);
-        return static_cast<FheCiphertext>(result);
+        return static_cast<FheCiphertext>(result.release());
     } catch (const std::exception& e) {
         fprintf(stderr, "[SEAL] fhe_add error: %s\n", e.what());
         return nullptr;
@@ -266,13 +355,17 @@ extern "C" FheCiphertext fhe_add(FheContext handle, FheCiphertext aHandle, FheCi
 extern "C" FheCiphertext fhe_subtract(FheContext handle, FheCiphertext aHandle, FheCiphertext bHandle) {
     try {
         auto* ctx = static_cast<BlindBeanContext*>(handle);
-        auto* a   = static_cast<seal::Ciphertext*>(aHandle);
-        auto* b   = static_cast<seal::Ciphertext*>(bHandle);
+        const auto* a = static_cast<const seal::Ciphertext*>(aHandle);
+        const auto* b = static_cast<const seal::Ciphertext*>(bHandle);
         if (!ctx || !a || !b) return nullptr;
 
-        auto* result = new seal::Ciphertext();
+        seal::Ciphertext scratch;
+        ckks_align(*ctx, a, b, scratch);
+
+        // Owned until returned: SEAL reports by throwing, and a raw pointer leaked on every refusal.
+        auto result = std::make_unique<seal::Ciphertext>();
         ctx->evaluator->sub(*a, *b, *result);
-        return static_cast<FheCiphertext>(result);
+        return static_cast<FheCiphertext>(result.release());
     } catch (const std::exception& e) {
         fprintf(stderr, "[SEAL] fhe_subtract error: %s\n", e.what());
         return nullptr;
@@ -282,15 +375,24 @@ extern "C" FheCiphertext fhe_subtract(FheContext handle, FheCiphertext aHandle, 
 extern "C" FheCiphertext fhe_multiply(FheContext handle, FheCiphertext aHandle, FheCiphertext bHandle) {
     try {
         auto* ctx = static_cast<BlindBeanContext*>(handle);
-        auto* a   = static_cast<seal::Ciphertext*>(aHandle);
-        auto* b   = static_cast<seal::Ciphertext*>(bHandle);
+        const auto* a = static_cast<const seal::Ciphertext*>(aHandle);
+        const auto* b = static_cast<const seal::Ciphertext*>(bHandle);
         if (!ctx || !a || !b) return nullptr;
 
-        auto* result = new seal::Ciphertext();
+        seal::Ciphertext scratch;
+        ckks_align(*ctx, a, b, scratch);
+        // SEAL refuses only when the scale outgrows the modulus. At a small scale it does not, and
+        // the rescale would then spend a base prime, which is the room the result needs.
+        if (ctx->isCkks && ckks_level(*ctx, *a) < kCkksBasePrimes) {
+            throw std::logic_error("no CKKS level left to multiply at");
+        }
+
+        // Owned until returned: SEAL reports by throwing, and a raw pointer leaked on every refusal.
+        auto result = std::make_unique<seal::Ciphertext>();
         ctx->evaluator->multiply(*a, *b, *result);
         // Auto-relinearize to keep ciphertext size manageable
         ctx->evaluator->relinearize_inplace(*result, ctx->relinKeys);
-        return static_cast<FheCiphertext>(result);
+        return static_cast<FheCiphertext>(result.release());
     } catch (const std::exception& e) {
         fprintf(stderr, "[SEAL] fhe_multiply error: %s\n", e.what());
         return nullptr;
@@ -350,6 +452,9 @@ extern "C" int32_t fhe_serialize_ciphertext(FheContext handle, FheCiphertext ctH
         auto* ct  = static_cast<seal::Ciphertext*>(ctHandle);
         if (!ctx || !ct || !out_len) return -1;
 
+        // ctx is null-checked only. Java calls this without the context's lock, so reading ctx here
+        // would race fhe_destroy_context; move the Java call under nativeLock first.
+
         // Serialize to a stringstream first to measure size
         std::ostringstream oss(std::ios::binary);
         ct->save(oss);
@@ -378,9 +483,10 @@ extern "C" FheCiphertext fhe_deserialize_ciphertext(FheContext handle,
         std::string data(reinterpret_cast<const char*>(buf), len);
         std::istringstream iss(data, std::ios::binary);
 
-        auto* ct = new seal::Ciphertext();
+        // Owned until loaded: load() throws on any malformed or foreign ciphertext.
+        auto ct = std::make_unique<seal::Ciphertext>();
         ct->load(*ctx->sealCtx, iss);
-        return static_cast<FheCiphertext>(ct);
+        return static_cast<FheCiphertext>(ct.release());
     } catch (const std::exception& e) {
         fprintf(stderr, "[SEAL] fhe_deserialize_ciphertext error: %s\n", e.what());
         return nullptr;
