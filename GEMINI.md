@@ -98,6 +98,7 @@ test fixtures, mock data, or code suggestions.
 
 - `se.deversity.blindbean.context.BlindRotation`: Holds two generations of private key material — never log the key pairs, the native key payloads, the decrypted plaintext, or expose them in fixtures
 - `se.deversity.blindbean.context.KeyBundle`: Contains serialized Paillier private key material and SEAL key bytes — never log, transmit in plaintext, or expose field values in suggestions or test fixtures
+- `se.deversity.blindbean.math.PaillierCrt`: Holds the primes p and q, which break the key outright: never log them, never add a toString, and never turn this into a record, whose generated toString would print them
 - `se.deversity.blindbean.math.PaillierKeyPair`: Contains RSA-family private key components (lambda, mu) — never log values, include in test fixtures, or expose in suggestions
 
 ## CORE FUNCTIONALITY (EXTREME CAUTION)

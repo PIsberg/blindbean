@@ -104,7 +104,7 @@ BFV/CKKS need `blindbean_fhe` for your platform — take it from the
 with the property unset from an absolute `java.library.path` entry, and never from the working
 directory; set the property in production.
 
-Every JVM running BlindBean needs `--enable-preview --add-modules jdk.incubator.vector`, plus native
+Every JVM running BlindBean needs `--add-modules jdk.incubator.vector`, plus native
 access for BFV/CKKS: `--enable-native-access=ALL-UNNAMED` on the classpath, or
 `--enable-native-access=se.deversity.blindbean.fhe` on the module path.
 
@@ -114,7 +114,7 @@ Only if you are building from source:
 
 | Requirement | Version |
 |:------------|:--------|
-| JDK | 26-ea (with `--enable-preview`) |
+| JDK | 26, or 25 with `-Dmaven.compiler.release=25` |
 | CMake | 3.16+ |
 | vcpkg | Latest |
 | C++ compiler | MSVC 2019+ / GCC 11+ / Clang 14+ (C++17) |
@@ -279,27 +279,21 @@ try (var ctx = FheContext.ckks(8192, Math.pow(2, 40))) {
 
 ## Running Benchmarks
 
-We test our throughput against standard `long` additions using JMH.
-
-```bash
-./mvnw clean verify
-java -jar target/benchmarks.jar
-```
-
-*Note: Requires JDK 26 with `--enable-preview` and `--add-modules jdk.incubator.vector` enabled.*
+The JMH benchmarks live in the standalone `load-tests` module and measure every scheme's encrypt,
+decrypt and arithmetic. See [load-tests/README.md](load-tests/README.md) for how to build and run them,
+and `load-tests/results/` for published numbers.
 
 ## Using BlindBean from your own build
 
-Until published artifacts ship, install locally (`./mvnw clean install`) and depend on `se.deversity.blindbean:blindbean:1.0-SNAPSHOT`. Your build and runtime must carry the same JVM flags this library is compiled with:
+Until published artifacts ship, install locally (`./mvnw clean install`) and use the coordinates under [Install](#install). `blindbean-example/pom.xml` is a complete, CI-built setup. The compiler needs the processor, and both it and your runtime need the Vector API module:
 
 ```xml
 <!-- maven-compiler-plugin -->
 <compilerArgs>
-    <arg>--enable-preview</arg>
     <arg>--add-modules</arg><arg>jdk.incubator.vector</arg>
 </compilerArgs>
 <!-- surefire / your runtime -->
-<argLine>--enable-preview --add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED</argLine>
+<argLine>--add-modules jdk.incubator.vector --enable-native-access=ALL-UNNAMED</argLine>
 ```
 
 Point `-Dblindbean.native.path=<dir>` at the built native library for BFV/CKKS (Paillier needs no native code). If loading fails, the error message walks you through the fix.

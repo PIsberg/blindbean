@@ -214,6 +214,9 @@ Guardrails for module `blindbean-processor` are maintained in that module's own 
     <element path="se.deversity.blindbean.context.KeyBundle">
       <reason>Contains serialized Paillier private key material and SEAL key bytes — never log, transmit in plaintext, or expose field values in suggestions or test fixtures</reason>
     </element>
+    <element path="se.deversity.blindbean.math.PaillierCrt">
+      <reason>Holds the primes p and q, which break the key outright: never log them, never add a toString, and never turn this into a record, whose generated toString would print them</reason>
+    </element>
     <element path="se.deversity.blindbean.math.PaillierKeyPair">
       <reason>Contains RSA-family private key components (lambda, mu) — never log values, include in test fixtures, or expose in suggestions</reason>
     </element>

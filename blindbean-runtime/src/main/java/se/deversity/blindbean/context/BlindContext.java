@@ -88,15 +88,29 @@ public class BlindContext {
         LOG.log(INFO, "Paillier context ready: caller-supplied key pair, keyTag={0}", tagOf(math));
     }
 
+    /**
+     * The calling thread's Paillier backend.
+     *
+     * <p>Never generates a key. A key made up here would exist on this thread only, so everything
+     * encrypted under it would be unreadable once the thread, or the process, ended.
+     *
+     * @throws IllegalStateException if this thread has no Paillier context
+     */
     public static PaillierMath getPaillier() {
         PaillierMath instance = paillierInstance.get();
         if (instance == null) {
-            LOG.log(DEBUG, "No Paillier context on thread {0}; initialising one implicitly",
-                Thread.currentThread().getName());
-            init();
-            return paillierInstance.get();
+            throw new IllegalStateException(
+                "No Paillier context on thread '" + Thread.currentThread().getName() + "'. Call "
+                + "BlindContext.loadKeys(...) to use existing keys, or BlindContext.init(...) for new ones, "
+                + "which exportKeys(...) must then save. The context belongs to a thread: BlindAsync carries "
+                + "the caller's over, and any other thread needs BlindContext.snapshot() and restore().");
         }
         return instance;
+    }
+
+    /** The calling thread's Paillier backend if it has one. Never generates a key. */
+    static @Nullable PaillierMath currentPaillier() {
+        return paillierInstance.get();
     }
 
     // ── FHE (BFV / CKKS via Microsoft SEAL) ───────────────────
@@ -119,7 +133,8 @@ public class BlindContext {
     /**
      * Initializes a CKKS FHE context for the calling thread.
      * @param polyModulusDegree polynomial modulus degree
-     * @param scale CKKS scale parameter (e.g., 2^40)
+     * @param scale CKKS scale parameter, 2^30 to 2^60 (e.g., 2^40). With the degree it decides how many
+     *              multiplies can be chained; see {@link FheContext#ckks}
      */
     public static void initCkks(int polyModulusDegree, double scale) {
         closeExistingFhe();

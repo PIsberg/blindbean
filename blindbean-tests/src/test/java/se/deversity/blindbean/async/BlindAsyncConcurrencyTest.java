@@ -38,6 +38,8 @@ class BlindAsyncConcurrencyTest {
     // primary cause of the CI "Install Core Library" timeout on 2-vCPU GitHub Actions runners.
     private static final PaillierKeyPair SHARED_KEY_PAIR = new PaillierKeyPair(1024);  // test-only key size: keygen speed, NOT a production size (see BlindContext.DEFAULT_PAILLIER_BITS)
 
+    private static final PaillierMath SHARED_PAILLIER = new PaillierMath(SHARED_KEY_PAIR);
+
     @BeforeEach
     void setup() {
         BlindAsync.shutdown(); // each test method starts with a fresh executor
@@ -179,9 +181,10 @@ class BlindAsyncConcurrencyTest {
     void paillierEncryptDecryptIsThreadSafe() {
         long raw = ThreadLocalRandom.current().nextLong(1_000_000L);
         BigInteger original = BigInteger.valueOf(raw);
-        PaillierMath paillier = BlindContext.getPaillier();
-        Ciphertext ct = paillier.encrypt(original);
-        assertEquals(original, paillier.decrypt(ct));
+        // One instance for all 20 threads. This used to call BlindContext.getPaillier(), and the
+        // worker threads have no context, so each generated its own key pair and nothing was shared.
+        Ciphertext ct = SHARED_PAILLIER.encrypt(original);
+        assertEquals(original, SHARED_PAILLIER.decrypt(ct));
     }
 
     // ── 7. Snapshot / restore round-trip under concurrent BlindContext.init ─

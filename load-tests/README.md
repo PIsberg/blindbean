@@ -79,6 +79,15 @@ byte-for-byte identical. Full write-up and the CPU-time before/after in
 [`results/0.2.0/`](results/0.2.0/paillier-encrypt-optimization.md); a new `paillierEncryptLarge` JMH
 benchmark prices the wide-plaintext path the small-int `paillierEncrypt` never exercised.
 
+**CKKS** results have room after the last multiply: a value may reach ±1.37e11 where it used to wrap
+at ±524,288. Multiplies cost about 1.6x more CPU and ciphertexts are 19% larger. The `CKKS` numbers
+below predate this. Write-up in
+[`results/0.2.0/ckks-modulus-chain.md`](results/0.2.0/ckks-modulus-chain.md).
+
+**Paillier decrypt** can run about 3.6x faster with `-Dblindbean.paillier.crt=true`, at the price of
+timing that depends on the secret primes. It is off by default. Trade-off and measurements in
+[`results/0.2.0/paillier-decrypt-crt.md`](results/0.2.0/paillier-decrypt-crt.md).
+
 ## What 0.1.0 says — and what you should do about it
 
 Full numbers in [`results/0.1.0/`](results/0.1.0/), charts in
@@ -148,6 +157,6 @@ kept so nobody re-proposes it.
 
 32 virtual threads × 500 ops: **zero** key bleed, **zero** foreign ciphertexts silently decrypted
 (800/800 correctly refused), and no heap growth across 2,000 native round-trips. `BlindContext` is
-thread-local and `getPaillier()` silently mints a *fresh key* on a thread that has none — so a
-leak here would produce unreadable ciphertexts rather than an exception. The only assertion that
-catches that is "every worker reads back exactly what it wrote", which is what the test does.
+thread-local, and a context leaking from another thread would encrypt under that thread's key without
+an exception. So the test checks before every operation that the context still holds the worker's own
+key, and after it that the worker reads back exactly what it wrote.

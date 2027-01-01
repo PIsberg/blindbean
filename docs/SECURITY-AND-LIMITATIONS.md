@@ -8,7 +8,7 @@ encrypted fields in production.
 
 | | Paillier | BFV | CKKS |
 |---|---|---|---|
-| Data | Arbitrary-precision integers | Exact 64-bit integers & `long[]` batches | Approximate reals |
+| Data | Arbitrary-precision integers | Exact integers within about ±516,000, single or batched | Approximate reals |
 | Add / Subtract (ciphertext ⊕ ciphertext) | ✅ | ✅ | ✅ |
 | Multiply (ciphertext ⊗ ciphertext) | ❌ (partially homomorphic) | ✅ | ✅ |
 | Exactness | Exact | Exact | **Approximate** — expect small floating error (scale-dependent) |
@@ -40,14 +40,20 @@ encrypted fields in production.
   decrypt calls. If that is in scope, isolate the key-holding process and do
   not expose its per-operation latency (and note SEAL's BFV/CKKS are likewise
   not hardened against local micro-architectural side channels).
+  `-Dblindbean.paillier.crt=true` makes this weaker in exchange for decrypts
+  that are about 3.6x faster: it computes modulo the secret primes, so someone
+  who can both choose ciphertexts and time their decryption can work towards the
+  key itself. It is off by default. Leave it off in any service that decrypts on
+  request; `load-tests/results/0.2.0/paillier-decrypt-crt.md` has the details.
 
 ## Operational rules
 
 ### Noise budget (BFV/CKKS)
 
 Every native ciphertext carries a finite noise budget; each operation —
-especially multiplication — spends some. When it hits zero, **decryption
-returns garbage, not an error**. `FheContext.noiseBudget(ct)` exposes the
+especially multiplication — spends some. When it hits zero the plaintext is
+gone, and BFV decryption is refused with an `FheException` (details under
+"Noise budget" below). `FheContext.noiseBudget(ct)` exposes the
 remaining budget (also surfaced as the `fhe.noise_budget` metric); check it
 in long computation chains and re-encrypt (bootstrap-by-decrypt at a trusted
 point) before it runs out. With the default `polyModulusDegree = 8192`,
@@ -59,7 +65,8 @@ depth; deep circuits need explicit budget management.
 CKKS is approximate by construction: `3.14 + 3.14` decrypts to *≈* `6.28`.
 The `scale` parameter (default 2^40 in the examples) trades precision
 against budget. Never use CKKS for values that must round-trip exactly
-(money in integer cents belongs in BFV or Paillier).
+(money belongs in Paillier: `BigDecimal`, or integer cents as a `long`. Not in
+BFV, whose slots end at about ±516,000, which is 5,160.00 in cents).
 
 ### Parameters are security floors
 
@@ -182,6 +189,12 @@ naming the offending slot; `maxSlotValue()` reports the limit. If you need wider
 values, raise the plaintext modulus (at the cost of noise budget) or decompose
 across ciphertexts.
 
+The guard covers what you encrypt, not what you compute. A homomorphic sum or
+product is taken mod `t` under encryption, so 400,000 + 400,000 decrypts as
+-232,193, and the result is an ordinary slot value that nothing can recognise as
+wrapped. Size the inputs so that the largest *result* stays within
+`maxSlotValue()`.
+
 ### Paillier is signed only through `decryptSigned`
 
 Paillier's plaintext space is Z_n. A raw `decrypt` therefore returns a residue in
@@ -206,6 +219,18 @@ unrelated bytes. The upper half of [0, n) is refused too, because every signed
 decode and every key rotation reads it as negative. Split longer values across
 fields, or use a larger modulus. A rotation onto a smaller target modulus refuses
 a value the target cannot hold in the same way.
+
+### An empty column is not an encrypted zero
+
+A Paillier ciphertext is a nonzero value below n² that shares no factor with n, and anything else is
+refused with an `IllegalArgumentException`. The case that matters is the empty string, which is what
+a `NOT NULL DEFAULT ''` column holds before its first write. It parses as 0, and 0 used to pass
+through every formula: it decrypted to a plausible balance of 0, and adding to it multiplied by 0,
+so the deposit was lost and a correctly stamped ciphertext of 0 was stored in its place. Use null
+for "no value".
+
+This is a sanity check, not integrity protection. Any other value in the range still decrypts to
+something, which is why the "Integrity or authenticity" point above stands.
 
 ### Exact decimals
 
@@ -243,6 +268,28 @@ modulus degree, or restructure to use fewer multiplies.
 
 CKKS holds roughly 8-9 correct decimal digits over 1,000 chained additions. Fine
 for signals and ML features; never acceptable for money.
+
+### CKKS depth: you get two multiplies, and a range after the last one
+
+Each CKKS multiply drops its result one level down the modulus chain. Degree 8192
+and scale 2^40 give it two levels; a third chained multiply is refused with an
+`FheException` that says so. Degree 16384 gives seven, for larger ciphertexts
+(1.7 MB) and slower operations. `(a*b)*(c*d)` is four factors at depth two, so
+pairing factors goes further than multiplying them one after another.
+
+Operands may sit at different depths: `a*b + c` and `a*b * c` bring the fresher
+operand to the other's level and scale first. Until `CkksDepthTest` they failed
+with "fhe_add returned NULL", which left the generated `addX(double)` unusable
+after any `mulX`.
+
+After the last multiply a single encrypted `double` must stay within about
+±1.37e11 (2^37). Past that it wraps, and **nothing detects it**: 2e11 decrypts as
+about -7.5e10. The range is the same at every scale and degree. While a level is
+left it is far larger (2^77 after one of two multiplies). If results can get
+there, scale the inputs down, or decrypt and re-encrypt before the last multiply.
+
+The scale must be between 2^30 and 2^60. The modulus chain is derived from it;
+`load-tests/results/0.2.0/ckks-modulus-chain.md` explains how and what it costs.
 
 ### Ciphertext expansion
 
@@ -300,6 +347,20 @@ it across virtual-thread boundaries, and prefer the provided async paths for
 concurrent FHE work. Native contexts are internally synchronized but a
 single context serializes its native calls — for throughput, use one context
 per worker rather than sharing one across many threads.
+
+Initialise the context on the calling thread before starting async work.
+`BlindContext.getPaillier()` never generates a key: on a thread without a context
+it throws `IllegalStateException`. It used to generate one that only that thread
+held, so an encrypt without `init()` or `loadKeys()` completed normally and
+stored a ciphertext that nobody could read once the thread or the process ended.
+`BlindRotation.fromCurrent(target)` likewise refuses a thread with no context
+rather than inventing a source key.
+
+Closing a context (`FheContext.close()`, `BlindContext.clear()`) while other
+threads still use it is safe: each of their calls either completes or throws
+`FheException` ("FheContext has been closed"). Reading a stored ciphertext back
+was the exception until `FheCiphertextSerializationRaceTest`: it called SEAL
+without the context's lock, and a concurrent close crashed the JVM.
 
 ## Reporting
 

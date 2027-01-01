@@ -21,6 +21,14 @@ These are already wired into `maven-compiler-plugin` and `maven-surefire-plugin`
 
 The floor is **22**, not 21. `java.lang.foreign` (`Arena`, `MemorySegment`, `ValueLayout`, used throughout `blindbean-fhe`) was a preview API in 21, and `Arena.allocateFrom` did not exist there at all. Supporting 21 would be a rewrite of the FFM bridge, not a flag change.
 
+## Optional properties
+
+| Property | Default | Effect |
+|---|---|---|
+| `blindbean.native.path` | unset | Directory holding the native library; see below |
+| `blindbean.paillier.crt` | `false` | `true` makes Paillier decrypts about 3.6x faster, with timing that depends on the secret primes. Read when a key pair is initialised or loaded. Read `SECURITY-AND-LIMITATIONS.md` before setting it |
+| `blindbean.noise.guard` | `true` | `false` decrypts a BFV ciphertext whose noise budget is spent, for studying the corruption only |
+
 ## Native library location
 
 `blindbean.native.path` names the directory holding `blindbean_fhe` (read once, when `FheNativeBridge` first loads). Use an absolute path: a relative one resolves against the JVM's working directory.

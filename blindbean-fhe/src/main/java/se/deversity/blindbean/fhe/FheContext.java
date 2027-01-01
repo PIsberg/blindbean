@@ -76,6 +76,10 @@ public class FheContext implements AutoCloseable {
      */
     private volatile byte @Nullable [] keyTag;
 
+    /** Mirrors the bounds in {@code ckks_modulus_chain}, to name the problem instead of a NULL. */
+    private static final double MIN_CKKS_SCALE = 0x1p30;
+    private static final double MAX_CKKS_SCALE = 0x1p60;
+
     /** BFV plaintext modulus, fetched once. -1 = not yet asked. */
     private volatile long plainModulus = -1;
 
@@ -96,8 +100,23 @@ public class FheContext implements AutoCloseable {
         return create(h, Scheme.BFV, polyModulusDegree, 0.0);
     }
 
-    /** Creates a CKKS context with the given polynomial modulus degree and scale. */
+    /**
+     * Creates a CKKS context with the given polynomial modulus degree and scale.
+     *
+     * <p>The two decide how many multiplies can be chained: two at 8192 and 2^40, seven at 16384 and
+     * 2^40. Whatever they are, a single encrypted value has a range of about ±1.37e11 (2^37) after
+     * the last of them. Past that it wraps, and nothing can detect it.
+     *
+     * @param scale between 2^30 and 2^60; 2^40 suits most uses
+     * @throws FheException if the scale is outside that range, or the degree is too small to
+     *         multiply even once at it
+     */
     public static FheContext ckks(int polyModulusDegree, double scale) {
+        // Negated so that a NaN is refused too.
+        if (!(scale >= MIN_CKKS_SCALE && scale <= MAX_CKKS_SCALE)) {
+            throw new FheException("CKKS scale must be between 2^30 and 2^60, got " + scale
+                + ". Math.pow(2, 40) suits most uses.");
+        }
         MemorySegment h = initNative(() -> FheNativeBridge.fhe_init_ckks(polyModulusDegree, scale));
         return create(h, Scheme.CKKS, polyModulusDegree, scale);
     }
@@ -528,7 +547,12 @@ public class FheContext implements AutoCloseable {
         return tag.clone();
     }
 
-    /** Homomorphic addition of two ciphertexts. */
+    /**
+     * Homomorphic addition of two ciphertexts.
+     *
+     * <p>CKKS operands may have been multiplied a different number of times: the native side lowers
+     * the fresher one to the other's level and scale on a copy, so {@code a * b + c} works.
+     */
     public MemorySegment add(MemorySegment a, MemorySegment b) {
         synchronized (nativeLock) {
             ensureOpen();
@@ -540,7 +564,7 @@ public class FheContext implements AutoCloseable {
         }
     }
 
-    /** Homomorphic subtraction of two ciphertexts. */
+    /** Homomorphic subtraction of two ciphertexts. CKKS operands may differ in depth, as in {@link #add}. */
     public MemorySegment subtract(MemorySegment a, MemorySegment b) {
         synchronized (nativeLock) {
             ensureOpen();
@@ -558,6 +582,11 @@ public class FheContext implements AutoCloseable {
      * size back to two components, and rescaled (CKKS only) to maintain the scale invariant.
      * Without relinearization, repeated multiplications grow the ciphertext degree and
      * exhaust the noise budget far faster.
+     *
+     * <p>CKKS operands may differ in depth, as in {@link #add}. Each CKKS multiply uses one level of
+     * the modulus chain; {@link #ckks} says how many there are.
+     *
+     * @throws FheException if SEAL refuses, which for CKKS usually means the levels are used up
      */
     @AIPerformance
     public MemorySegment multiply(MemorySegment a, MemorySegment b) {
@@ -565,7 +594,13 @@ public class FheContext implements AutoCloseable {
             ensureOpen();
             MemorySegment result = FheNativeBridge.fhe_multiply(handle, a, b);
             if (result.equals(MemorySegment.NULL)) {
-                throw new FheException("fhe_multiply returned NULL");
+                throw new FheException(scheme == Scheme.CKKS
+                    ? "fhe_multiply returned NULL. The usual cause is depth: CKKS allows two chained "
+                        + "multiplications at degree 8192 and scale 2^40, and an operand has already been "
+                        + "through all it can take. Multiply the short factors together first (a*b and "
+                        + "c*d, then the two products), use degree 16384, or decrypt and re-encrypt to "
+                        + "start over. SEAL's reason is on stderr."
+                    : "fhe_multiply returned NULL");
             }
             // Relinearize: reduces degree-2 ciphertext back to degree-1 (both BFV and CKKS).
             FheNativeBridge.fhe_relinearize(handle, result);
@@ -656,6 +691,23 @@ public class FheContext implements AutoCloseable {
                 + "modulus degree to buy more depth, or restructure to use fewer multiplies "
                 + "(additions are nearly free). To decrypt it anyway, set "
                 + "-Dblindbean.noise.guard=false.");
+        }
+    }
+
+    /**
+     * Reads a serialized SEAL ciphertext back into a native handle, NULL if SEAL rejects it.
+     *
+     * <p>Runs under {@code nativeLock} because SEAL validates the bytes against this context: a
+     * {@code close()} on another thread used to free the context in the middle of that and crash the
+     * JVM. Package-private; {@link FheCiphertextNative#deserialize} is the public way in.
+     *
+     * @param buf a native segment of {@code len} bytes, filled by the caller so the copy happens
+     *            outside the lock
+     */
+    MemorySegment deserializeCiphertext(MemorySegment buf, long len) {
+        synchronized (nativeLock) {
+            ensureOpen();
+            return FheNativeBridge.fhe_deserialize_ciphertext(handle, buf, len);
         }
     }
 

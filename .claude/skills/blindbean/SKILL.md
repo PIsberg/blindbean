@@ -49,7 +49,7 @@ The processor enforces the pairing and fails the build if you get it wrong.
 | `float[]`, `double[]` | `CKKS` | ✅ | ✅ | Vectors, slot-wise. This is what CKKS is *for*. Needs native. |
 | `long[]`, `int[]`, `short[]` | `BFV` | ✅ | ✅ | SIMD batching, thousands of slots at once. **Mind the slot range** — see §7. Needs native. |
 
-**Null.** The reference types (`BigDecimal`, `byte[]`, `String`, `java.time`, the arrays) accept null on both sides: `encryptX(null)` writes null, and a null column decrypts to null. Boxed scalars (`Long`, `Double`, …) take the *primitive* on the way in, so they are nullable **outbound only** — a null column decrypts to null; to store a null, set the entity's field to null yourself.
+**Null.** The reference types (`BigDecimal`, `byte[]`, `String`, `java.time`, the arrays) accept null on both sides: `encryptX(null)` writes null, and a null column decrypts to null. Boxed scalars (`Long`, `Double`, …) take the *primitive* on the way in, so they are nullable **outbound only** — a null column decrypts to null; to store a null, set the entity's field to null yourself. **An empty string is not null**: a Paillier column holding `""` (a `NOT NULL DEFAULT ''` column) is refused with an `IllegalArgumentException`, it does not read as 0.
 
 **Money goes in `BigDecimal` on Paillier, never CKKS.** CKKS is approximate; `19.99 + 0.01` may not be exactly `20.00`. Paillier stores the unscaled integer at a fixed `scale`, so it is exact:
 
@@ -269,8 +269,9 @@ CompletableFuture<Long> f3 = BlindAsync.supplyAsync(() -> w.decryptBalance());
 ```
 
 `BlindContext` is thread-local, so a task running on another thread has **no context at all** unless
-you carry one over — use `BlindContext.snapshot()` / `restore()` across the boundary, or the task
-will silently auto-init a *fresh* Paillier key and write ciphertexts nobody can read.
+you carry one over. `BlindAsync` carries the caller's, so call `init()` or `loadKeys()` first; for
+your own threads use `BlindContext.snapshot()` / `restore()`. A thread without a context
+throws `IllegalStateException` on the first Paillier operation; no key is ever made up for it.
 
 In tests, prefer the JUnit extension over hand-rolled setup — it manages the whole lifecycle. It
 lives in `se.deversity:blindbean-junit`, which the `blindbean` aggregate does **not** include (that
@@ -299,11 +300,17 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   sum, so `decryptX()` on a `byte`/`short`/`int`/`long` field whose homomorphic result left the
   type's range throws `ArithmeticException` naming the field (2,000,000,000 + 2,000,000,000 used to
   come back as -294,967,296). Size the field for the largest total, not the largest input: a running
-  balance of `int` deposits wants `long` or `BigInteger`.
+  balance of `int` deposits wants `long` or `BigInteger`. BFV and CKKS integral fields throw too,
+  but a BFV result past the slot range (±516,000) has already wrapped mod t under encryption, and
+  **that cannot be detected**.
 - **Every plaintext overload costs a full encryption.** `addX(5)` is ~330× more expensive than
   `addX(ciphertext)` on a value you already hold (8.1 ms vs 24 µs at Paillier-2048). In a loop,
   encrypt once and pass the `Ciphertext`. Note also that **subtraction costs ~23× an addition** —
   it is a modular inverse, not a modular multiply, so the two are not symmetric.
+- **Slow Paillier decrypts** (about 8 ms each at 2048 bits) can be made about 3.6x faster with
+  `-Dblindbean.paillier.crt=true`. It is off by default because decrypt timing then depends on the
+  secret primes: fine for batch jobs, wrong for a service where a caller can choose ciphertexts and
+  time the answer.
 - **CKKS is approximate.** `encrypt(3.14159)` then `decrypt` does not return exactly `3.14159`.
   Always assert with a tolerance. Never use CKKS for money or anything requiring an exact value —
   use `BigDecimal` on Paillier for that.
@@ -317,6 +324,10 @@ a composed annotation that carries `@BlindBeanTest` works as well.
   BlindBean **refuses to decrypt** and throws instead. Watch `FheContext.noiseBudget()` as you chain
   operations — the guard tells you that you ran out, not that you are about to. Raise the polynomial
   modulus degree to buy depth. CKKS has no budget; it decays in precision instead.
+- **CKKS depth: two chained multiplies** at degree 8192 and scale 2^40, seven at 16384. One more
+  throws `FheException`. Adding or multiplying a fresh value into a product (`mulX` then `addX`) is
+  fine. After the last multiply a scalar result past about ±1.37e11 (2^37) wraps and **cannot be
+  detected**, so scale the inputs down if results can get there. The scale must be 2^30 to 2^60.
 - **Ciphertexts are malleable.** Anyone holding one can add to it. Homomorphic encryption gives you
   *confidentiality*, not integrity or authenticity — if that matters, sign or MAC the value
   separately.
